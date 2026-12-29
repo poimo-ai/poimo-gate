@@ -24,6 +24,11 @@ function docker(...args: string[]) {
   return execFileSync("docker", args, { env: { ...process.env, GATE_SETUP_CODE: code }, maxBuffer: 16 * 1024 * 1024 })
 }
 
+function stop() {
+  docker("stop", name)
+  assert.equal(docker("inspect", "--format", "{{.State.ExitCode}}", name).toString().trim(), "0")
+}
+
 async function start(storage: string) {
   docker(...command("docker run --detach ").map(arg => arg.replace(volume, storage)))
   await fetch(origin, { signal: AbortSignal.timeout(3000) }).catch(() => {})
@@ -62,12 +67,12 @@ try {
     assert.equal(await page.locator("pre").innerText(), envelope)
   }
 
-  docker("stop", name)
+  stop()
   docker("rm", name)
   await start(volume)
   await verifyState()
 
-  docker("stop", name)
+  stop()
   const archive = docker(...command("docker run --rm --volume "))
   docker("start", name)
   docker("stop", name)

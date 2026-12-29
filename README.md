@@ -6,12 +6,12 @@ poimo-gate is an open-source project for teams that want to review plans and sig
 
 ## Run with Docker
 
-Choose the permanent hostname **before anyone enrolls**. Passkeys belong to that hostname. Changing it can lock out everyone. For a local trial use http://localhost. For a team, use a dedicated HTTPS origin and a reverse proxy on the host. Terminate TLS there, forward to the loopback port and preserve the browser's Origin header. Replace the localhost origin below with your exact HTTPS origin without a trailing slash. Do not expose the plain HTTP port on the network.
+Choose the permanent hostname **before anyone enrolls**. Passkeys belong to that hostname. Changing it can lock out everyone. For a local trial use http://localhost. For a team, use a dedicated HTTPS origin and a reverse proxy on the host. Terminate TLS there, forward to the loopback port and preserve the browser's Origin header. Replace the localhost origin below with your exact HTTPS origin without a trailing slash. If the proxy on that host needs port 80, publish another loopback port, such as `127.0.0.1:8787:8787`, and forward to it. Do not expose the plain HTTP port on the network.
 
 Export a random `GATE_SETUP_CODE` from a password manager (at least 24 characters). Optionally export `POIMO_URL` for a connected gate. With Docker running, use
 
 ```sh
-docker run --detach --name poimo-gate --publish 127.0.0.1:80:8787 --volume poimo-gate-data:/data --env GATE_ORIGIN=http://localhost --env GATE_SETUP_CODE --env GATE_RECOVERY_CODE --env POIMO_URL ghcr.io/poimo-ai/poimo-gate:0.1.0
+docker run --detach --name poimo-gate --restart unless-stopped --publish 127.0.0.1:80:8787 --volume poimo-gate-data:/data --env GATE_ORIGIN=http://localhost --env GATE_SETUP_CODE --env GATE_RECOVERY_CODE --env POIMO_URL ghcr.io/poimo-ai/poimo-gate:0.1.0
 ```
 
 Open the gate, register the owner and sign the short example. Remove the setup code from the environment and recreate the container. The example does not require a connection to poimo. Keep Docker access private because it exposes the environment and storage.

@@ -1,5 +1,5 @@
 name: Test
-on: [push, pull_request]
+on: [push, pull_request, workflow_call]
 permissions:
   contents: read
 jobs:
@@ -15,6 +15,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm test
+
   container:
     runs-on: ubuntu-latest
     steps:
@@ -28,3 +29,16 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: docker build -t ghcr.io/poimo-ai/poimo-gate:$(jq -r .version package.json) .
       - run: node test/container.ts
+      - name: Build every published platform
+        run: |
+          docker buildx create --use --driver-opt image=moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          docker buildx build --platform linux/amd64,linux/arm64 .
+
+  go-vectors:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: go test -count=1 -v ./...
+        working-directory: go-checker
