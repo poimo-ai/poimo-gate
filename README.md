@@ -28,6 +28,14 @@ The key file holds base64 text with an optional final LF or CRLF. Supply the rec
 
 Use Node.js 24. The tests also need Chrome installed. They use a virtual authenticator and a local SQLite Durable Object.
 
-Run `node src/node.ts` with `GATE_ORIGIN=http://localhost:8787` and `GATE_SETUP_CODE` set privately to a fresh random value of at least 24 characters. Open that exact address. Enter your name and code and create a discoverable passkey with user verification. Compare the public key and key ID after signing out and back in. Remove the setup setting after enrollment. Protect the local `gate.sqlite` file like a signing key. Losing the passkey currently locks you out.
+Run `node src/node.ts` with `GATE_ORIGIN=http://localhost:8787` and `GATE_SETUP_CODE` set privately to a fresh random value of at least 24 characters. Open that exact address. Enter your name and code and create a discoverable passkey with user verification. Compare the public key and key ID after signing out and back in. Remove the setup setting after enrollment. Protect the local `gate.sqlite` file like a signing key. Use a separate device for a backup passkey.
 
 The gate accepts a canonical HTTPS origin without a path or trailing slash, with HTTP allowed for localhost development. The configured hostname is the passkey relying party ID. It allows five setup attempts per minute across the whole gate. Challenges last two minutes and sessions last eight hours.
+
+## Manage access
+
+Sign in as the owner to invite people, register project references and their poimo tokens, and grant signing rights per person and project. The owner starts with no signing rights. Treat the database as private because it holds the tokens. The gate never displays a saved token. Every change requires passkey confirmation. The owner can review activity on the same page.
+
+Send invitation and replacement links privately. They work once for one hour. A replacement invalidates all the recipient’s previous passkeys and sessions when used. To recover the existing owner, set a fresh random `GATE_RECOVERY_CODE` of at least 24 characters privately, visit `/recover` and register a new passkey. Remove the setting afterwards. Each recovery code works once.
+
+Anyone signed in can add a backup passkey or remove a passkey if another remains. Removing a passkey ends the sessions opened with it.
