@@ -1,0 +1,7 @@
+{
+  "name": "storage-test",
+  "main": "durable.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": { "bindings": [{ "name": "GATE", "class_name": "TestGate" }] },
+  "migrations": [{ "tag": "test", "new_sqlite_classes": ["TestGate"] }]
+}
