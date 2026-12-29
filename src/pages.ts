@@ -80,6 +80,7 @@ dd{margin:.3rem 0 1.3rem;font:1rem/1.5 monospace}[role=alert]{color:#9e302a}
 
 export const script = `
 const alert = document.querySelector('[role=alert]')
+if (location.pathname === '/join') addEventListener('hashchange', () => location.reload())
 const fragment = location.hash.slice(1)
 if (fragment) history.replaceState(null, '', location.pathname)
 const bytes = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
@@ -130,12 +131,13 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     const fields = Object.fromEntries(new FormData(form))
     if (path === '/join' && !fields.kind) fields.grant = fragment
     const payload = path === '/sign' ? {snapshot: section.dataset.id, proof} : path === '/change' ? {change: fields} : fields
-    const {challenge, person, rpId, name: invited, ids, warning} = await post(form, 'begin', payload)
+    const {challenge, person, rpId, name: invited, ids, exclude, warning} = await post(form, 'begin', payload)
     if (warning) document.querySelector('#warning').textContent = warning
     const name = invited || form.elements.person?.value
     const common = { challenge: bytes(challenge), timeout: 110000 }
     const key = setup ? await navigator.credentials.create({publicKey: {
       ...common, rp: {id: rpId, name: 'poimo gate'}, user: {id: bytes(person), name, displayName: name},
+      excludeCredentials: exclude?.map(id => ({type:'public-key', id:bytes(id)})),
       pubKeyCredParams: [-7, -257].map(alg => ({type:'public-key', alg})),
       authenticatorSelection: {residentKey:'required', requireResidentKey:true, userVerification:'required'},
       attestation:'none'
@@ -170,6 +172,8 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
   } catch (error) {
     if (error === 401) return location.reload()
     alert.textContent = alert.dataset[error === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
+    if (error.name === 'InvalidStateError') alert.textContent = document.documentElement.lang === 'es'
+      ? 'Ya tenés una llave acá. Usá otro dispositivo.' : 'This device already has a passkey. Use another device.'
     alert.scrollIntoView()
     button.disabled = false
   }

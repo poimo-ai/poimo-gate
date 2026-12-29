@@ -46,7 +46,7 @@ export function management({ db, user }: Home, es: boolean, escape: (s: string) 
     }
   }
   html += `<h2>${t("Activity", "Actividad")}</h2><ol>`
-  for (const row of db.query("SELECT * FROM events ORDER BY id DESC"))
+  for (const row of db.query("SELECT * FROM events ORDER BY id DESC LIMIT 100"))
     html += `<li>${row.timestamp} · ${display(String(row.actor))} · ${labels[String(row.action)]} · ${display(String(row.target))}</li>`
   return html + "</ol>"
 }

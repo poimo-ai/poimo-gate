@@ -62,7 +62,10 @@ export async function changeAccess(db: Database, site: Site, session: string, bo
     required(validate(db, session, change).id === user.id)
     spend(db, challenge, purpose, user.id)
     advance(db, user.id, key, counter)
-    event(db, user.id, action, action === "add" ? user.id : project ? project + " / " + target : target)
+    const subject = action === "approve" || action === "revoke"
+      ? project + " / " + db.query("SELECT name FROM people WHERE id=?", target)[0]!.name + " · " + target.slice(0, 10)
+      : action === "add" ? user.id : target
+    event(db, user.id, action, subject)
     switch (action) {
       case "project": db.query("INSERT INTO projects VALUES (?,?)", target, token); break
       case "approve": db.query("INSERT INTO approvers VALUES (?,?)", project, target); break
@@ -74,8 +77,8 @@ export async function changeAccess(db: Database, site: Site, session: string, bo
         const person = action === "invite" ? random() : action === "add" ? user.id : target
         const name = action === "invite" ? target : String(db.query("SELECT name FROM people WHERE id=?", person)[0]!.name)
         db.query("DELETE FROM grants WHERE expires<=? OR (person=? AND kind=?)", Date.now(), person, action)
-        db.query("INSERT INTO grants VALUES (?,?,?,?,?)", hash, action, person, name,
-          Date.now() + (action === "add" ? 120000 : 3600000))
+        db.query("INSERT INTO grants VALUES (?,?,?,?,?,?)", hash, action, person, name,
+          Date.now() + (action === "add" ? 120000 : 3600000), key.id)
         return site.origin + "/join#" + grant
       }
     }
@@ -101,7 +104,10 @@ export async function redeem(db: Database, site: Site, session: string, body: Re
     return { person: String(row.person), kind: String(row.kind), name: String(row.name) }
   }
   const { person, name, kind } = resolve()
-  if (begin) return Response.json({ person, name, challenge: issue(db, purpose, person), rpId: site.rpId })
+  if (begin) {
+    const exclude = kind === "add" ? db.query("SELECT id FROM credentials WHERE person=?", person).map(row => row.id) : undefined
+    return Response.json({ person, name, challenge: issue(db, purpose, person), rpId: site.rpId, exclude })
+  }
   const key = await verifyRegistration(body, body.challenge, site)
   db.atomic(() => {
     resolve()
