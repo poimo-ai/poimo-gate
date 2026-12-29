@@ -17,6 +17,9 @@ export function initialize(db: Database) {
     "credentials (id TEXT PRIMARY KEY, person TEXT REFERENCES people(id), alg INTEGER, spki TEXT, counter INTEGER, eligible INTEGER)",
     "challenges (nonce TEXT PRIMARY KEY, purpose TEXT, person TEXT, expires INTEGER)",
     "sessions (digest TEXT PRIMARY KEY, person TEXT REFERENCES people(id), expires INTEGER)",
+    "snapshots (id TEXT PRIMARY KEY, person TEXT, ref TEXT, hashes TEXT, originals TEXT, count INTEGER, latest TEXT, proof TEXT)",
+    "parts (snapshot TEXT, ordinal INTEGER, content TEXT, PRIMARY KEY(snapshot,ordinal))",
+    "receipts (id TEXT PRIMARY KEY, snapshot TEXT, ref TEXT, hashes TEXT, envelope TEXT, delivered INTEGER)",
     "projects (ref TEXT PRIMARY KEY, token TEXT NOT NULL)",
     "approvers (project TEXT REFERENCES projects(ref), person TEXT REFERENCES people(id), PRIMARY KEY(project,person))",
     "grants (digest TEXT PRIMARY KEY, kind TEXT, person TEXT, name TEXT, expires INTEGER)",
@@ -25,6 +28,8 @@ export function initialize(db: Database) {
     "retired (id TEXT PRIMARY KEY)",
     "attempts (singleton INTEGER PRIMARY KEY, until_ms INTEGER, total INTEGER)",
   ]) db.query("CREATE TABLE IF NOT EXISTS " + table)
+  db.query("CREATE INDEX IF NOT EXISTS receipt_version ON receipts(ref)")
+  db.query("CREATE INDEX IF NOT EXISTS receipt_pending ON receipts(delivered)")
   if (!db.query("PRAGMA table_info(sessions)").some(row => row.name === "credential")) {
     db.query("ALTER TABLE sessions ADD COLUMN credential TEXT")
     db.query("DELETE FROM sessions WHERE credential IS NULL")

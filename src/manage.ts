@@ -21,6 +21,9 @@ export function management({ db, user }: Home, es: boolean, escape: (s: string) 
     `<p><code>${escape(String(id))}</code> ${id === user.credential ? t("(current)", "(actual)") : ""}</p>
     ${keys.length > 1 ? form("remove", target(String(id))) : ""}`).join("") + form("add")
   if (!user.owner) return html
+  html += `<h2>${t("Example plans", "Planes de ejemplo")}</h2>
+    <a href="/plans/example/short/1">${t("Short example", "Ejemplo corto")}</a> ·
+    <a href="/plans/example/large/1">${t("Large example", "Ejemplo largo")}</a>`
   const people = db.query("SELECT id,name,owner FROM people")
   const display = (id: string) => {
     const person = people.find(p => p.id === id)

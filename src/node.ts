@@ -1,3 +1,4 @@
+import { retry } from "./plans.ts"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
 import { Readable } from "node:stream"
@@ -44,5 +45,8 @@ export function server(db: Database, settings: Settings) {
 if (import.meta.main) {
   process.umask(0o077)
   const { db } = open("gate.sqlite")
-  server(db, process.env as Settings).listen(8787, "127.0.0.1")
+  const settings: Settings = { GATE_ORIGIN: process.env.GATE_ORIGIN, POIMO_URL: process.env.POIMO_URL,
+    GATE_SETUP_CODE: process.env.GATE_SETUP_CODE, GATE_RECOVERY_CODE: process.env.GATE_RECOVERY_CODE }
+  setInterval(() => void retry(db, settings), 60000).unref()
+  server(db, settings).listen(8787, "127.0.0.1")
 }

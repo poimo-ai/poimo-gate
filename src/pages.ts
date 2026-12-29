@@ -67,6 +67,8 @@ export function page(request: Request, view: View, status = 200) {
 
 export const css = `
 dialog{max-width:min(80vw,26rem);overflow-wrap:anywhere}form,li{margin-bottom:1rem}
+.review{max-width:52rem;margin-top:1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;
+font:1rem/1.55 monospace;font-variant-ligatures:none;background:white;padding:1rem;direction:ltr;unicode-bidi:isolate}
 body{margin:0;background:#f6f7f2;color:#192b28;font:1.1rem/1.5 system-ui}
 main{max-width:29rem;margin:10vh auto;padding:1.4rem;overflow-wrap:anywhere}
 strong{color:#156052}h1{font-size:1.7rem;line-height:1.2}
@@ -92,7 +94,31 @@ async function post(form, step, data) {
   return r.json()
 }
 
-for (const form of document.querySelectorAll('#auth,.change')) form.onsubmit = async event => {
+const section = document.querySelector('section[data-count]')
+let proof
+async function draw() {
+  let field
+  for (let i = 0; i < Number(section.dataset.count); i++) {
+    const response = await fetch('/parts/' + section.dataset.id + '/' + i)
+    if (!response.ok) throw Error()
+    const part = await response.json()
+    if (part.index !== i) throw Error()
+    for (const [label, value] of part.fields) {
+      if (label) {
+        const heading = document.createElement('h2')
+        heading.textContent = label
+        field = document.createElement('pre')
+        section.append(heading, field)
+      }
+      field.append(document.createTextNode(value))
+    }
+    proof = part.proof
+  }
+  if (!proof) throw Error()
+  document.querySelector('#sign button').disabled = false
+}
+if (section) draw().catch(() => { alert.textContent = alert.dataset.error })
+for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubmit = async event => {
   const button = form.querySelector('button')
   event.preventDefault()
   button.disabled = true
@@ -103,8 +129,9 @@ for (const form of document.querySelectorAll('#auth,.change')) form.onsubmit = a
     const setup = path === '/setup' || path === '/join'
     const fields = Object.fromEntries(new FormData(form))
     if (path === '/join' && !fields.kind) fields.grant = fragment
-    const payload = path === '/change' ? {change: fields} : fields
-    const {challenge, person, rpId, name: invited, ids} = await post(form, 'begin', payload)
+    const payload = path === '/sign' ? {snapshot: section.dataset.id, proof} : path === '/change' ? {change: fields} : fields
+    const {challenge, person, rpId, name: invited, ids, warning} = await post(form, 'begin', payload)
+    if (warning) document.querySelector('#warning').textContent = warning
     const name = invited || form.elements.person?.value
     const common = { challenge: bytes(challenge), timeout: 110000 }
     const key = setup ? await navigator.credentials.create({publicKey: {
@@ -127,7 +154,8 @@ for (const form of document.querySelectorAll('#auth,.change')) form.onsubmit = a
       result.signature = encode(r.signature)
       result.userHandle = r.userHandle && encode(r.userHandle)
     }
-    const {link} = await post(form, 'finish', path === '/setup' ? result : {...payload, ...result})
+    const {link, receipt} = await post(form, 'finish', path === '/setup' ? result : {...payload, ...result})
+    if (receipt) return location.replace(receipt)
     if (link) {
       const hint = document.querySelector('dialog p')
       if (fields.action === 'add') hint.textContent = hint.dataset.backup
@@ -137,8 +165,10 @@ for (const form of document.querySelectorAll('#auth,.change')) form.onsubmit = a
       document.querySelector('dialog').showModal()
       return
     }
+    if (path === '/login' && location.pathname !== '/') return location.reload()
     location.replace('/')
   } catch (error) {
+    if (error === 401) return location.reload()
     alert.textContent = alert.dataset[error === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
     alert.scrollIntoView()
     button.disabled = false
