@@ -87,9 +87,9 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
 
   // Move the authorized new-key ceremony to a second virtual device.
   const next = await device()
-  const result = member.waitForResponse(r => r.url() === origin + "/change/finish")
   await member.getByText("Add a passkey").click()
-  await next.goto((await (await result).json()).link)
+  await member.locator("output").waitFor()
+  await next.goto(await member.locator("output").innerText())
   await next.getByText("Create a passkey", { exact: true }).click()
   await next.getByText("Signed in as Guest").waitFor()
   await next.getByRole("button", { name: "Remove" }).first().click()

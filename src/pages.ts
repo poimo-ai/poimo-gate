@@ -1,6 +1,7 @@
 import { management, type Home } from "./manage.ts"
 
 const english = {
+  backup: "Open this link on your backup device within two minutes. Keep it private.",
   join: "Create your passkey", recover: "Recover owner access", recovery: "Recovery code",
   link: "Share this one-use link privately. It expires in one hour. Reload to return.",
   origin: "Set GATE_ORIGIN to the gate’s address.",
@@ -13,6 +14,7 @@ const english = {
   limit: "Too many attempts. Wait one minute and try again.",
 }
 const spanish: typeof english = {
+  backup: "Abrí este enlace en tu otro dispositivo en dos minutos. Mantenelo en privado.",
   join: "Creá tu llave", recover: "Recuperar acceso de propietario", recovery: "Código de recuperación",
   link: "Compartí este enlace de un solo uso en privado. Vence en una hora. Recargá para volver.",
   origin: "Configurá GATE_ORIGIN con la dirección de la puerta.",
@@ -41,7 +43,7 @@ export function page(request: Request, view: View, status = 200) {
     content = `<h1>${t.hello} ${escapeHtml(view.user.name)}</h1>
       <dl><dt>${t.public}</dt><dd>${view.pub}</dd><dt>${t.id}</dt><dd>${view.kid}</dd></dl>
       <form action="/logout" method="post"><button>${t.logout}</button></form>
-      <dialog><p>${t.link}</p><output></output></dialog>${feedback}
+      <dialog><p data-backup="${t.backup}">${t.link}</p><output><a></a></output></dialog>${feedback}
       ${management(view, es, escapeHtml)}<script defer src="/auth.js"></script>`
   } else if (view === "code" || view === "origin") {
     content = `<h1>${t[view]}</h1>`
@@ -126,9 +128,12 @@ for (const form of document.querySelectorAll('#auth,.change')) form.onsubmit = a
       result.userHandle = r.userHandle && encode(r.userHandle)
     }
     const {link} = await post(form, 'finish', path === '/setup' ? result : {...payload, ...result})
-    if (link && fields.action === 'add') return location.replace(link)
     if (link) {
-      document.querySelector('output').textContent = link
+      const hint = document.querySelector('dialog p')
+      if (fields.action === 'add') hint.textContent = hint.dataset.backup
+      const anchor = document.querySelector('output a')
+      anchor.href = link
+      anchor.textContent = link
       document.querySelector('dialog').showModal()
       return
     }
