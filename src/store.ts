@@ -25,6 +25,10 @@ export function initialize(db: Database) {
     "retired (id TEXT PRIMARY KEY)",
     "attempts (singleton INTEGER PRIMARY KEY, until_ms INTEGER, total INTEGER)",
   ]) db.query("CREATE TABLE IF NOT EXISTS " + table)
+  if (!db.query("PRAGMA table_info(grants)").some(row => row.name === "issuer")) {
+    db.query("ALTER TABLE grants ADD COLUMN issuer TEXT")
+    db.query("DELETE FROM grants WHERE issuer IS NULL")
+  }
   if (!db.query("PRAGMA table_info(sessions)").some(row => row.name === "credential")) {
     db.query("ALTER TABLE sessions ADD COLUMN credential TEXT")
     db.query("DELETE FROM sessions WHERE credential IS NULL")
@@ -97,7 +101,7 @@ export function retire(db: Database, person: string, id: string) {
     throw Error("unknown credential")
   db.query("INSERT INTO retired VALUES (?)", id)
   db.query("DELETE FROM sessions WHERE credential=?", id)
-  db.query("DELETE FROM grants WHERE person=? AND kind='add'", person)
+  db.query("DELETE FROM grants WHERE issuer=? OR (person=? AND kind='add')", id, person)
 }
 
 export function enroll(db: Database, person: string, key: Passkey) {
