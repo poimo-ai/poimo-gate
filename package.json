@@ -15,5 +15,6 @@
     "playwright-core": "1.66.1",
     "typescript": "5.9.3",
     "workerd": "1.20261225.1"
-  }
+  },
+  "version": "0.1.0"
 }

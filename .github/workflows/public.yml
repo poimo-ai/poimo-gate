@@ -1,0 +1,22 @@
+name: Try the published image
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  public:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Pull and run the README version anonymously
+        run: |
+          export DOCKER_CONFIG=$(mktemp -d)
+          export GATE_SETUP_CODE=$(openssl rand -hex 32)
+          image=ghcr.io/poimo-ai/poimo-gate:$(jq -r .version package.json)
+          docker pull "$image"
+          grep -F 'docker run --detach --name poimo-gate ' README.md | grep -F "$image" | bash -e
+          curl --retry 6 --retry-all-errors -fsS http://localhost/ | grep -F 'Set up your gate'

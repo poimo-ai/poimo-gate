@@ -1,0 +1,66 @@
+name: Publish versioned gate
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          before=$(git show "$BEFORE:package.json" | jq -r '.version // empty')
+          tag=$(jq -er '.version' package.json)
+          [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$before" != "$tag" ]]; then echo "tag=$tag" >> "$GITHUB_OUTPUT"; fi
+  test:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    uses: ./.github/workflows/test.yml
+  publish:
+    needs: [version, test]
+    if: needs.version.outputs.tag != ''
+    concurrency: publish-gate-${{ needs.version.outputs.tag }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Build and publish only an absent tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          repo=poimo-ai/poimo-gate
+          image=ghcr.io/$repo:$TAG
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bearer=$(curl -fsS -u "$GITHUB_ACTOR:$GH_TOKEN" \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" | jq -er .token)
+          echo "::add-mask::$bearer"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -I \
+            -H "Authorization: Bearer $bearer" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://ghcr.io/v2/$repo/manifests/$TAG")
+          case "$status" in
+            404)
+              docker buildx create --use --driver-opt image=moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+              docker buildx build --platform linux/amd64,linux/arm64 --tag "$image" --push .
+              ;;
+            200) echo "Version $TAG already exists. Leaving it unchanged." ;;
+            *) echo "Cannot check tag (HTTP $status)" >&2; exit 1 ;;
+          esac
