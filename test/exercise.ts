@@ -195,6 +195,8 @@ export async function exercise(db: Database, advanceHour = () => {}) {
     check(pending.text.includes("Delivery pending") && pending.text.includes("Latest version is 2"), "pending")
     offline = false
     await retry(db, env)
+    const stored = await call(receipt + "/documents", undefined, signedIn)
+    check(stored.text === JSON.stringify(plan.documents), "stored originals")
     const download = await call(receipt + "/download", undefined, signedIn)
     check(delivered.has(download.text), "delivered on retry")
     await verify(String(gate.pub), utf8(download.text), originals(plan.documents), ref)
