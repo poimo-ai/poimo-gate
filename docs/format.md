@@ -50,3 +50,14 @@ The signature covers every receipt byte, including the gate, signer's ID and nam
 ## Interoperability fixtures
 
 [The manifest](../vectors/cases.json) gives defaults and one override object per case. Replace each specified default wholesale, resolve filenames relative to the manifest and compare the checker output with `result`. Only `valid` accepts. The two public keys are test keys. The private keys were ephemeral. The [signing request](../vectors/request) accompanies the complete case. The plan value starts with U+FEFF and includes CRLF. The CRLF refusal case instead changes structural separators. Malformed signed receipts carry valid signatures except the deliberately damaged signature cases, so a parser that accepts malformed bytes cannot hide behind a signature error.
+
+Run every entry in the `cases` array, including entries with the same display name. Compare the exact result string for each fixture. These labels describe the test cases and are outside the signed format.
+
+The `key` filename points to a single line of base64 followed by LF. Remove that one file terminator before decoding the key. The `receipt` filename points to the JSON envelope. Read `goalFile`, `planFile` and each filename in `tasks` as raw documents, retaining the final LF. The separate `request` file uses the defaults' references and document hashes. Check it separately from receipt verification.
+
+To run the independent Go checker against the entire directory, use `cd go-checker && go test -count=1 -v ./...` with Go 1.23 or later. To check the complete example from that directory, run
+
+```sh
+go run . "$(cat ../vectors/TEST.pub)" https://source.invalid demo 7 3 \
+  ../vectors/valid.json ../vectors/goal ../vectors/plan ../vectors/A ../vectors/B
+```
