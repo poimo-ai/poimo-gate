@@ -85,3 +85,26 @@ For a connected project, set `POIMO_URL` to the canonical HTTPS origin of the po
 The gate accepts up to **204,800 bytes** across the original documents. The large example contains 204,158 bytes. In local workerd testing, saving a snapshot took a median 1.11 ms of process CPU and rendering a section took 0.12 ms. Deployed limits and cold starts can differ. Chrome tests write desktop and mobile screenshots to `review-1280.png` and `review-375.png`.
 
 Download the receipt and use the checker above with the original documents. Failed delivery leaves the receipt available and schedules another attempt. Keep the database private. It retains snapshots and receipts, including their source text.
+
+## Install on Cloudflare
+
+Use an account and GitHub repository that only trusted gate operators control. Before starting, restrict installed GitHub Apps to selected repositories. Keep coding agents and poimo's GitHub App out of the new copy. Anyone who can deploy code can read the signing key or change who may sign.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/poimo-ai/poimo-gate)
+
+1. Press the button, sign in to a free Cloudflare account and connect GitHub. Choose a new repository and Worker. For `GATE_SETUP_CODE`, enter at least 24 random characters from a password manager. Keep the code there. The button copies the repository and sets up the Worker and SQLite Durable Object.
+2. Open the address Cloudflare provides. The gate should ask for `GATE_ORIGIN`. **Before enrolling anyone**, open Workers & Pages, select the Worker, and go to Settings → Build → Branch control. Turn off Enable Preview Builds if present. In Settings → Builds, select Disconnect. Confirm that there is no connected repository, active branch build or live preview. Check that the newly created copy has no untrusted apps or collaborators. Stop if an untrusted build has already run.
+3. Choose the permanent hostname now. Moving from workers.dev to another domain later breaks passkeys. In Settings → Variables and Secrets, add `GATE_ORIGIN` as a text variable with the exact HTTPS origin, without a trailing slash. Save and deploy. Open that address again. The setup form should appear. The configuration uses [keep_vars](https://developers.cloudflare.com/workers/wrangler/configuration/) to retain dashboard variables on subsequent Wrangler deployments.
+4. Enter the saved setup code and your name. Create a passkey. Check that the page identifies you as the owner and shows a public key and key ID. Remove the setup secret. If you lose all owner passkeys, set a fresh random `GATE_RECOVERY_CODE` as a Worker secret, use `/recover` to enroll a new key, then remove the secret.
+5. Open Short example, read through the last task and sign. A receipt marked as an example should appear.
+6. Return home and repeat with Large example. The full plan of about 200 KB should appear and sign without a Cloudflare error. Only a real free account can confirm deployed CPU limits.
+7. On a phone, open the short example's link and sign there too. Use a synced passkey or add a phone passkey from the owner's account first.
+8. In the disconnected copy, open a pull request changing a line. Verify there is no preview URL or Cloudflare build, and that the gate still shows the same key. If a result differs, record the step and what happened on the goal.
+
+[Version URLs](https://developers.cloudflare.com/workers/configuration/previews/) are disabled in this repository. That cannot stop a branch from changing configuration or using a build token. Keep [Workers Builds disconnected](https://developers.cloudflare.com/workers/ci-cd/builds/#disconnecting-builds).
+
+**There is no Cloudflare restore in this version.** Cloudflare retains [30 days of SQLite history](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), but the gate has no control for restoring it. Losing the Worker, its data or the account means enrolling everyone again and giving every machine the new public key.
+
+## Release checks for the organization owner
+
+After the versioned Docker image is published, open the poimo-ai organization on GitHub. Choose Packages → poimo-gate → Package settings and change the package visibility to public. In the repository's Actions tab, run **Try the published image**. The anonymous pull and the setup-page check should pass. The job cannot pass while the package is private.

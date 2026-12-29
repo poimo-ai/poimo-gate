@@ -16,5 +16,15 @@
     "typescript": "5.9.3",
     "workerd": "1.20261225.1"
   },
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "cloudflare": {
+    "bindings": {
+      "GATE_SETUP_CODE": {
+        "description": "Create a random code of at least 24 characters in your password manager. Save it to register the first owner after setting the gate address."
+      },
+      "GATE": {
+        "description": "Private SQLite storage for the signing key, accounts and receipts. Keep this binding when updating."
+      }
+    }
+  }
 }
