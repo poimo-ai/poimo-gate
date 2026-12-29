@@ -99,6 +99,6 @@ export async function handle(request: Request, db: Database, env: Settings) {
   response.headers.set("X-Frame-Options", "DENY")
   response.headers.set("X-Content-Type-Options", "nosniff")
   response.headers.set("Cache-Control", "private, no-store")
-  response.headers.set("Referrer-Policy", "no-referrer")
+  response.headers.set("Referrer-Policy", "same-origin")
   return response
 }

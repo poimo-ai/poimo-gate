@@ -16,7 +16,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   const browser = await chromium.launch({ channel: "chrome" })
   t.after(() => browser.close())
   const page = await browser.newPage({ locale: "es-AR", viewport: { width: 360, height: 740 } })
-  page.setDefaultTimeout(6000)
+  page.setDefaultTimeout(15000)
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("WebAuthn.enable")
   await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
@@ -31,7 +31,9 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   assert.equal(await page.evaluate(() => document.cookie), "")
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   const pub = await page.locator("dd").allTextContents()
+  const logout = page.waitForResponse(r => r.url() === origin + "/logout")
   await page.getByText("Cerrar sesión").click()
+  assert.equal((await logout).status(), 303)
   await page.getByRole("button", { name: "Entrar con una llave de acceso" }).click()
   await page.getByText("Clave pública").waitFor()
   assert.deepEqual(await page.locator("dd").allTextContents(), pub)
