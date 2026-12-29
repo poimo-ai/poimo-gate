@@ -9,7 +9,8 @@ function check(ok: unknown, message: string): asserts ok {
 export async function exercise(db: Database) {
   const origin = "https://gate.test"
   const code = random()
-  const env = { GATE_ORIGIN: origin, GATE_SETUP_CODE: code }
+  const recovery = random()
+  const env = { GATE_RECOVERY_CODE: recovery, GATE_ORIGIN: origin, GATE_SETUP_CODE: code }
   const output: string[] = []
   const logs = { log: console.log, error: console.error, warn: console.warn, info: console.info, debug: console.debug }
   const capture = (...args: unknown[]) => { output.push(JSON.stringify(args)) }
@@ -35,6 +36,9 @@ export async function exercise(db: Database) {
     check((await call("/setup/begin", { code: env.GATE_SETUP_CODE })).status === 403, "short code")
     env.GATE_SETUP_CODE = code
     await call("/")
+    const recover = { kind: "recover", grant: recovery }
+    check((await call("/join/begin", recover)).status === 400, "no owner to recover")
+    db.query("DELETE FROM attempts")
     await call("/auth.js")
     await call("/gate.css")
     check((await call("/setup/begin", { code }, "", origin + ".invalid")).status === 403, "foreign origin")
@@ -80,13 +84,13 @@ export async function exercise(db: Database) {
     await call("/logout", {}, cookie)
     check(!(await call("/", undefined, cookie)).text.includes(String(gate.pub)), "session revoked")
 
-    async function assertion() {
-      const { challenge } = JSON.parse((await call("/login/begin", {})).text)
+    async function assertion(nonce?: string) {
+      const challenge = nonce ?? JSON.parse((await call("/login/begin", {})).text).challenge
       const auth = new Uint8Array([...rp, 5, 0, 0, 0, 0])
       const json = client("webauthn.get", challenge)
       const signed = new Uint8Array([...auth, ...await sha(json)])
       const signature = encode(new Uint8Array(await crypto.subtle.sign(algo, keys.privateKey, signed)))
-      return { id, person, challenge, signature, authenticatorData: encode(auth), clientDataJSON: encode(json) }
+      return { id, person, userHandle: person, challenge, signature, authenticatorData: encode(auth), clientDataJSON: encode(json) }
     }
     const login = (data: unknown) => call("/login/finish", data)
     for (const change of ["expires=0", "purpose='sign'", "person='other'"]) {
@@ -101,11 +105,48 @@ export async function exercise(db: Database) {
     check(results.filter(r => r.status === 200).length === 1, "single use")
     check((await login(data)).status === 400, "replay")
     await call("/", undefined, results.find(r => r.status === 200)!.cookie)
-    db.query("DELETE FROM credentials")
+    const signedIn = results.find(r => r.status === 200)!.cookie
+    const token = random()
+    const project = { action: "project", target: "demo", token }
+    const changeBegin = (change: object) => call("/change/begin", { change }, signedIn)
+    const finish = (change: object, proof: object) => call("/change/finish", { change, ...proof }, signedIn)
+    const proof = async (change: object) => assertion(JSON.parse((await changeBegin(change)).text).challenge)
+    const confirmation = await proof(project)
+    check((await finish({ ...project, target: "other" }, confirmation)).status === 400, "change substituted")
+    check((await finish(project, confirmation)).status === 200, "project")
+    check((await finish(project, confirmation)).status === 400, "replay change")
+    const second = keyFixture()
+    function keyFixture() {
+      const id = random()
+      const auth = new Uint8Array(88)
+      auth.set(rp)
+      auth[32] = 69
+      auth[54] = 32
+      auth.set(decode(id), 55)
+      auth[87] = 0xa0
+      return { id, authenticatorData: encode(auth), publicKey, alg: -257 }
+    }
+    db.query("INSERT INTO credentials SELECT ?,person,alg,spki,counter,eligible FROM credentials WHERE id=?", second.id, id)
+    for (const change of [project, { action: "invite", target: "Someone" }, { action: "add" },
+      { action: "remove", target: second.id }, { action: "approve", target: person, project: "demo" }]) {
+      const signed = await proof(change)
+      check((await finish(change, { ...signed, signature: random() })).status === 400, "invalid proof")
+      check((await finish(change, await assertion())).status === 400, "login used for change")
+    }
+    check(!db.query("SELECT * FROM approvers").length && !db.query("SELECT * FROM grants").length, "no grants")
+    check(!(await call("/", undefined, signedIn)).text.includes(token), "hidden project token")
+    db.query("DELETE FROM attempts")
+    const { challenge } = JSON.parse((await call("/join/begin", recover)).text)
+    const replacement = { ...recover, ...keyFixture(), challenge, clientDataJSON: encode(client("webauthn.create", challenge)) }
+    check((await call("/join/finish", replacement)).status === 200, "recover existing owner")
+    check((await call("/join/begin", recover)).status === 400, "recovery once")
+    check(db.query("SELECT * FROM people").length === 1 && db.query("SELECT id FROM credentials")[0]?.id === replacement.id,
+      "recovery replaced old keys")
+    check(!(await call("/", undefined, signedIn)).text.includes(String(gate.pub)), "old session revoked")
     check((await login(await assertion())).status === 400, "removed credential")
     const secret = String(gate.secret)
     const raw = decode(secret).slice(-32)
-    for (const value of [secret, encode(raw), btoa(String.fromCharCode(...raw)), code])
+    for (const value of [secret, encode(raw), btoa(String.fromCharCode(...raw)), code, token, recovery])
       check(!output.some(s => s.includes(value)), "secret leaked")
   } finally {
     Object.assign(console, logs)

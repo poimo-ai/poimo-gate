@@ -17,8 +17,22 @@ export function initialize(db: Database) {
     "credentials (id TEXT PRIMARY KEY, person TEXT REFERENCES people(id), alg INTEGER, spki TEXT, counter INTEGER, eligible INTEGER)",
     "challenges (nonce TEXT PRIMARY KEY, purpose TEXT, person TEXT, expires INTEGER)",
     "sessions (digest TEXT PRIMARY KEY, person TEXT REFERENCES people(id), expires INTEGER)",
+    "projects (ref TEXT PRIMARY KEY, token TEXT NOT NULL)",
+    "approvers (project TEXT REFERENCES projects(ref), person TEXT REFERENCES people(id), PRIMARY KEY(project,person))",
+    "grants (digest TEXT PRIMARY KEY, kind TEXT, person TEXT, name TEXT, expires INTEGER)",
+    "recovered (digest TEXT PRIMARY KEY)",
+    "events (id INTEGER PRIMARY KEY, timestamp TEXT, actor TEXT, action TEXT, target TEXT)",
+    "retired (id TEXT PRIMARY KEY)",
     "attempts (singleton INTEGER PRIMARY KEY, until_ms INTEGER, total INTEGER)",
   ]) db.query("CREATE TABLE IF NOT EXISTS " + table)
+  if (!db.query("PRAGMA table_info(grants)").some(row => row.name === "issuer")) {
+    db.query("ALTER TABLE grants ADD COLUMN issuer TEXT")
+    db.query("DELETE FROM grants WHERE issuer IS NULL")
+  }
+  if (!db.query("PRAGMA table_info(sessions)").some(row => row.name === "credential")) {
+    db.query("ALTER TABLE sessions ADD COLUMN credential TEXT")
+    db.query("DELETE FROM sessions WHERE credential IS NULL")
+  }
   for (const table of ["sessions", "challenges"])
     db.query(`CREATE INDEX IF NOT EXISTS ${table}_expiry ON ${table}(expires)`)
 }
@@ -65,26 +79,45 @@ export function credential(db: Database, person: string, id: string): Passkey {
     backupEligible: Boolean(row.eligible) }
 }
 
-// No await between checking authorization and committing the session.
-export function complete(db: Database, nonce: string, person: string, session: string,
-  key: Passkey, action: { setup: string, name: string } | { counter: number }) {
-  db.atomic(() => {
-    const setup = "setup" in action
-    const purpose = setup ? action.setup : "login"
-    if (!db.query("DELETE FROM challenges WHERE nonce=? AND purpose=? AND person=? AND expires>? RETURNING nonce",
-      nonce, purpose, person, Date.now()).length) throw Error("invalid challenge")
-    if (setup) {
-      if (owner(db)) throw Error("already set up")
-      db.query("INSERT INTO people VALUES (?,?,1)", person, action.name)
-      db.query("INSERT INTO credentials VALUES (?,?,?,?,?,?)",
-        key.id, person, key.alg, encode(key.publicKey), key.counter, Number(key.backupEligible))
-    } else {
-      if (!db.query(`UPDATE credentials SET counter=? WHERE person=? AND id=? AND spki=?
-        AND alg=? AND eligible=? AND counter=? RETURNING id`,
-        action.counter, person, key.id, encode(key.publicKey), key.alg, Number(key.backupEligible), key.counter).length)
-        throw Error("credential changed")
-    }
-    db.query("DELETE FROM sessions WHERE expires<=?", Date.now())
-    db.query("INSERT INTO sessions VALUES (?,?,?)", session, person, Date.now() + 8 * 3600000)
-  })
+export function spend(db: Database, nonce: string, purpose: string, person: string) {
+  if (!db.query("DELETE FROM challenges WHERE nonce=? AND purpose=? AND person=? AND expires>? RETURNING nonce",
+    nonce, purpose, person, Date.now()).length) throw Error("invalid challenge")
+}
+
+export function advance(db: Database, person: string, key: Passkey, counter: number) {
+  if (!db.query(`UPDATE credentials SET counter=? WHERE person=? AND id=? AND spki=?
+    AND alg=? AND eligible=? AND counter=? RETURNING id`,
+    counter, person, key.id, encode(key.publicKey), key.alg, Number(key.backupEligible), key.counter).length)
+    throw Error("credential changed")
+}
+
+export function event(db: Database, actor: string, action: string, target: string) {
+  db.query("INSERT INTO events(timestamp,actor,action,target) VALUES (?,?,?,?)",
+    new Date().toISOString(), actor, action, target)
+}
+
+export function retire(db: Database, person: string, id: string) {
+  if (!db.query("DELETE FROM credentials WHERE person=? AND id=? RETURNING id", person, id).length)
+    throw Error("unknown credential")
+  db.query("INSERT INTO retired VALUES (?)", id)
+  db.query("DELETE FROM sessions WHERE credential=?", id)
+  db.query("DELETE FROM grants WHERE issuer=? OR (person=? AND kind='add')", id, person)
+}
+
+export function enroll(db: Database, person: string, key: Passkey) {
+  if (db.query("SELECT id FROM retired WHERE id=?", key.id).length) throw Error("retired credential")
+  db.query("INSERT INTO credentials VALUES (?,?,?,?,?,?)",
+    key.id, person, key.alg, encode(key.publicKey), key.counter, Number(key.backupEligible))
+}
+
+export function signIn(db: Database, session: string, person: string, id: string) {
+  db.query("DELETE FROM sessions WHERE expires<=?", Date.now())
+  db.query("INSERT INTO sessions VALUES (?,?,?,?)", session, person, Date.now() + 8 * 3600000, id)
+}
+
+export function current(db: Database, session: string) {
+  return db.query(`SELECT people.id, name, owner, credential FROM people JOIN sessions ON people.id=sessions.person
+    JOIN credentials ON credentials.id=sessions.credential AND credentials.person=people.id
+    WHERE digest=? AND expires>?`, session, Date.now())[0] as
+    { id: string, name: string, owner: number, credential: string } | undefined
 }
