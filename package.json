@@ -7,10 +7,13 @@
   },
   "scripts": {
     "check": "node check.ts",
-    "test": "tsc && node --test test/*.test.ts"
+    "test": "tsc && node --test test/*.test.ts && workerd test test/wrangler.json --data-dir \"$(mktemp -d)\""
   },
   "devDependencies": {
     "@types/node": "24.10.1",
-    "typescript": "5.9.3"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3",
+    "workerd": "1.20261225.1"
   }
 }
