@@ -103,6 +103,29 @@ Use an account and GitHub repository that only trusted gate operators control. B
 
 [Version URLs](https://developers.cloudflare.com/workers/configuration/previews/) are disabled in this repository. That cannot stop a branch from changing configuration or using a build token. Keep [Workers Builds disconnected](https://developers.cloudflare.com/workers/ci-cd/builds/#disconnecting-builds).
 
+### Update by hand
+
+Leave Git disconnected. Update from a trusted computer that coding agents cannot use, with Node.js 24. Use a fresh clone of this repository, not your copy. Replace `COMMIT` with the full hash of the version you want, and `WORKER` with the name shown in Workers & Pages.
+
+```sh
+git clone https://github.com/poimo-ai/poimo-gate.git
+cd poimo-gate
+git checkout COMMIT
+npx wrangler@4.177.0 login
+npx wrangler@4.177.0 whoami
+npx wrangler@4.177.0 deployments list --name WORKER
+npx wrangler@4.177.0 deploy --dry-run --name WORKER
+```
+
+Before deploying, read what changed since the version you run, for example with `git diff OLD_COMMIT COMMIT`. Keep a note of the commit you deploy each time. Check that `whoami` shows the account that owns the gate and that the deployments listed are the gate's. If you have several accounts, set `CLOUDFLARE_ACCOUNT_ID` to that one. A wrong name or account creates another, empty gate and leaves yours unchanged. The dry run should list the `GATE` binding and deploys nothing. Then run
+
+```sh
+npx wrangler@4.177.0 deploy --name WORKER
+npx wrangler@4.177.0 logout
+```
+
+Open the gate. It should show the same key ID and people as before. Deploying keeps the gate's data, its secrets and the variables set in the dashboard.
+
 **There is no Cloudflare restore in this version.** Cloudflare retains [30 days of SQLite history](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), but the gate has no control for restoring it. Losing the Worker, its data or the account means enrolling everyone again and giving every machine the new public key.
 
 ## Release checks for the organization owner
