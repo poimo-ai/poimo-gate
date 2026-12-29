@@ -21,7 +21,7 @@ function access(ctx: Context, ref: Expected) {
   if (!user) throw Error()
   if (ref.project === "example") {
     if (!user.owner || !["short", "large"].includes(ref.goal) || ref.version !== "1") throw Error()
-    return { user, token: "" }
+    return { user, token: "example" }
   }
   if (ref.source !== env.POIMO_URL) throw Error()
   const project = db.query(`SELECT token FROM projects JOIN approvers ON projects.ref=approvers.project
@@ -46,7 +46,7 @@ function consistent(db: Database, ref: string, hashes: string) {
 async function openPlan(ctx: Context, ref: Expected) {
   const { db, env } = ctx
   const { user, token } = access(ctx, ref)
-  const remote = ref.project === "example" ? standIn(sample(ref, ref.goal === "large"), "", new Set()) : env.remote ?? fetch
+  const remote = ref.project === "example" ? standIn(sample(ref, ref.goal === "large"), token, new Set()) : env.remote ?? fetch
   const { latest, docs, originals } = await fetchPlan(ref, token, remote)
   const result = await inspect(docs)
   const hashes = JSON.stringify(result.hashes)

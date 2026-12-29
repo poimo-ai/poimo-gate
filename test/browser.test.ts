@@ -106,8 +106,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
     assert.deepEqual(await member.locator("pre").allTextContents(), expected.map(visible))
     assert(await member.evaluate(() => document.body.scrollWidth <= innerWidth && !("injected" in window)))
     await member.locator("pre").nth(4).evaluate(el => el.scrollIntoView({ block: "center" }))
-    const screenshot = await member.screenshot({ path: "review-" + width + ".png" })
-    for (const chunk of screenshot.toString("base64").match(/.{1,6000}/g)!) console.log("TESTSHOT-" + width, chunk)
+    await member.screenshot({ path: "review-" + width + ".png" })
     if (width === 375) {
       file.db.query("UPDATE sessions SET expires=0 WHERE person=(SELECT id FROM people WHERE name='Guest')")
       await sign.click()

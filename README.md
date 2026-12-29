@@ -39,3 +39,13 @@ Sign in as the owner to invite people, register project references and their poi
 Send invitation and replacement links privately. They work once for one hour. A replacement invalidates all the recipient’s previous passkeys and sessions when used. To recover the existing owner, set a fresh random `GATE_RECOVERY_CODE` of at least 24 characters privately, visit `/recover` and register a new passkey. Remove the setting afterwards. Each recovery code works once.
 
 Anyone signed in can add a backup passkey or remove a passkey if another remains. Removing a passkey ends the sessions opened with it.
+
+## Review and sign
+
+Open the short or large example from the owner's home page. They run locally, even without a poimo connection. Signing an example produces a distinct example receipt which the real checker refuses.
+
+For a connected project, set `POIMO_URL` to the canonical HTTPS origin of the poimo installation. The [gate API](docs/api.md) describes the two calls the source must implement. Open `/plans/PROJECT/GOAL/VERSION` as an explicit approver. The gate saves the original documents and displays all fields as source. It marks unusual characters by code point, counts long runs of spaces and line breaks, and shows both the label and the destination of Markdown links. Sign becomes available after all sections load. Reading has no deadline. If your session ends, sign back in to the same snapshot.
+
+The gate accepts up to **204,800 bytes** across the original documents. The large example contains 204,158 bytes. In local workerd testing, saving a snapshot took a median 1.11 ms of process CPU and rendering a section took 0.12 ms. Deployed limits and cold starts can differ. Chrome tests write desktop and mobile screenshots to `review-1280.png` and `review-375.png`.
+
+Download the receipt and use the checker above with the original documents. Failed delivery leaves the receipt available and schedules another attempt. Keep the database private. It retains snapshots and receipts, including their source text.
