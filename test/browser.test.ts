@@ -48,7 +48,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
 
   const invite = async (name: string) => {
     await page.getByLabel("Nombre del invitado").fill(name)
-    await page.getByText("Crear invitación").click()
+    await page.getByRole("button", { name: "Crear invitación" }).click()
     await page.locator("output").waitFor()
     const link = await page.locator("output").innerText()
     await page.reload()
@@ -78,10 +78,10 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   await page.getByLabel("Referencia del proyecto").fill("demo")
   const token = random()
   await page.getByLabel("poimo token").fill(token)
-  await page.getByText("Agregar proyecto").click()
+  await page.getByRole("button", { name: "Agregar proyecto" }).click()
   await page.getByRole("heading", { name: "demo" }).waitFor()
   assert(!(await page.content()).includes(token))
-  await page.getByText("Dar permiso para firmar").last().click()
+  await page.getByRole("button", { name: "Dar permiso para firmar" }).last().click()
   await page.getByText("Quitar permiso para firmar").waitFor()
   assert.equal(file.db.query("SELECT name FROM people JOIN approvers ON id=person WHERE project='demo'")[0]?.name, "Guest")
 

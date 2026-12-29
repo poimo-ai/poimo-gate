@@ -87,7 +87,7 @@ export async function redeem(db: Database, site: Site, session: string, body: Re
   recovery: string | undefined, begin: boolean) {
   const recovering = body.kind === "recover"
   required(typeof body.grant === "string" && body.grant)
-  if (recovering && begin && !attempt(db)) return new Response(null, { status: 429 })
+  if (recovering && !attempt(db)) return new Response(null, { status: 429 })
   const hash = await digest(body.grant)
   const purpose = (recovering ? "recovery:" : "grant:") + hash
   const configured = recovering && recovery && [...recovery.trim()].length >= 24 && await digest(recovery)
