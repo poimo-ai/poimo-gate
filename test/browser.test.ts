@@ -2,11 +2,15 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
 import { open, server } from "../src/node.ts"
+import { sample, standIn, originals, type Remote } from "../src/source.ts"
+import { read } from "../src/format.ts"
+import { visible } from "../src/visible.ts"
+import { verify } from "../src/verify.ts"
 import { random } from "../src/store.ts"
 
 test("first owner in mobile Chrome with a virtual passkey", async t => {
   const file = open(":memory:")
-  const settings = { GATE_RECOVERY_CODE: random(), GATE_ORIGIN: "", GATE_SETUP_CODE: random() }
+  const settings = { POIMO_URL: "https://test.invalid", remote: undefined as Remote | undefined, GATE_RECOVERY_CODE: random(), GATE_ORIGIN: "", GATE_SETUP_CODE: random() }
   const app = server(file.db, settings)
   t.after(() => { app.close(); file.close() })
   await new Promise<void>(resolve => app.listen(0, "127.0.0.1", resolve))
@@ -85,6 +89,39 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   await page.getByText("Quitar permiso para firmar").waitFor()
   assert.equal(file.db.query("SELECT name FROM people JOIN approvers ON id=person WHERE project='demo'")[0]?.name, "Guest")
 
+  const delivered = new Set<string>()
+  for (const width of [1280, 375]) {
+    const ref = { source: settings.POIMO_URL, project: "demo", goal: "7", version: String(width) }
+    const plan = sample(ref)
+    plan.latest = "newer"
+    settings.remote = standIn(plan, token, delivered)
+    await member.setViewportSize({ width, height: 940 })
+    await member.goto(origin + "/plans/demo/7/" + width)
+    const sign = member.getByRole("button", { name: "Sign", exact: true })
+    await member.waitForSelector("#sign button:enabled")
+    const docs = originals(plan.documents)
+    const fields = [read("goal", docs.goal), read("plan", docs.plan), ...docs.tasks.map(task => read("task", task))]
+    const expected = fields.flatMap(doc => Object.values(doc).flatMap(value =>
+      Array.isArray(value) ? [String(value.length), ...value] : [value]))
+    assert.deepEqual(await member.locator("pre").allTextContents(), expected.map(visible))
+    assert(await member.evaluate(() => document.body.scrollWidth <= innerWidth && !("injected" in window)))
+    await member.locator("pre").nth(4).evaluate(el => el.scrollIntoView({ block: "center" }))
+    await member.screenshot({ path: "review-" + width + ".png" })
+    if (width === 375) {
+      file.db.query("UPDATE sessions SET expires=0 WHERE person=(SELECT id FROM people WHERE name='Guest')")
+      await sign.click()
+      await member.getByRole("button", { name: "Sign in with a passkey" }).click()
+      await member.waitForSelector("#sign button:enabled")
+      assert.deepEqual(await member.locator("pre").allTextContents(), expected.map(visible))
+    }
+    await sign.click()
+    await member.getByRole("heading", { name: "Receipt" }).waitFor()
+    await member.getByText("Latest version is newer", { exact: false }).waitFor()
+    const envelope = await member.locator("pre").innerText()
+    assert(delivered.has(envelope))
+    await verify(pub[0]!, new TextEncoder().encode(envelope), docs, ref)
+  }
+  await member.goto(origin)
   // Move the authorized new-key ceremony to a second virtual device.
   const next = await device()
   await member.getByText("Add a passkey").click()
@@ -125,4 +162,10 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   await restored.getByRole("button").click()
   await restored.getByText("Signed in as <owner>").waitFor()
   assert.deepEqual(await restored.locator("dd").allTextContents(), pub)
+  await restored.getByText("Large example").click()
+  await restored.getByRole("button", { name: "Sign", exact: true }).click()
+  await restored.getByText("Example only").waitFor()
+  const example = JSON.parse(await restored.locator("pre").innerText())
+  read("example-receipt", Buffer.from(example.receipt, "base64"))
+  assert.equal(delivered.size, 2)
 })

@@ -1,9 +1,10 @@
+import { planPage, sign, type PlanSettings } from "./plans.ts"
 import { verifyAssertion, verifyRegistration, type Registration, type Assertion } from "./passkey.ts"
 import { css, page, script } from "./pages.ts"
 import { changeAccess, redeem } from "./access.ts"
 import { advance, current, enroll, event, signIn, spend, attempt, credential, digest, issue, owner, publicIdentity, random, type Database } from "./store.ts"
 
-export type Settings = { GATE_ORIGIN?: string, GATE_SETUP_CODE?: string, GATE_RECOVERY_CODE?: string }
+export type Settings = PlanSettings & { GATE_ORIGIN?: string, GATE_SETUP_CODE?: string, GATE_RECOVERY_CODE?: string }
 
 function site(origin?: string) {
   if (!origin || !URL.canParse(origin)) return
@@ -13,7 +14,7 @@ function site(origin?: string) {
   return { origin, rpId: url.hostname }
 }
 
-type Input = Parameters<typeof changeAccess>[3] & Parameters<typeof redeem>[3] & Registration & Assertion & {
+type Input = Parameters<typeof sign>[1] & Parameters<typeof changeAccess>[3] & Parameters<typeof redeem>[3] & Registration & Assertion & {
   code: string, name: string, person: string, challenge: string, userHandle?: string | null
 }
 
@@ -47,7 +48,9 @@ async function route(request: Request, db: Database, env: Settings) {
   const token = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-gate=([\w-]{43})(?:;|$)/)?.[1]
 
   const sessionId = token ? await digest(token) : ""
+  const context = { db, env, session: sessionId, site: gate }
   if (get) {
+    if (/^\/(plans|read|parts|receipts)\//.test(path)) return planPage(context, request, path)
     if (path === "/auth.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } })
     if (path === "/join") return page(request, "join")
     if (path === "/recover" && person) return page(request, "recover")
@@ -66,6 +69,8 @@ async function route(request: Request, db: Database, env: Settings) {
   }
 
   const body = await input(request)
+  if (path === "/sign/begin" || path === "/sign/finish")
+    return sign(context, body, path.endsWith("/begin"), /^es\b/i.test(request.headers.get("accept-language") ?? ""))
   const { rpId } = gate
   if (path === "/setup/begin") {
     if (person || !ready || typeof body.code !== "string") return deny()

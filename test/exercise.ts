@@ -1,3 +1,7 @@
+import { sample, standIn, base64, originals, type Remote } from "../src/source.ts"
+import { write } from "../src/format.ts"
+import { verify } from "../src/verify.ts"
+import { retry } from "../src/plans.ts"
 import { handle } from "../src/gate.ts"
 import { decode, encode } from "../src/passkey.ts"
 import { random, type Database } from "../src/store.ts"
@@ -6,11 +10,11 @@ function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message)
 }
 
-export async function exercise(db: Database) {
+export async function exercise(db: Database, advanceHour = () => {}) {
   const origin = "https://gate.test"
   const code = random()
   const recovery = random()
-  const env = { GATE_RECOVERY_CODE: recovery, GATE_ORIGIN: origin, GATE_SETUP_CODE: code }
+  const env = { POIMO_URL: "https://source.test", remote: undefined as Remote | undefined, GATE_RECOVERY_CODE: recovery, GATE_ORIGIN: origin, GATE_SETUP_CODE: code }
   const output: string[] = []
   const logs = { log: console.log, error: console.error, warn: console.warn, info: console.info, debug: console.debug }
   const capture = (...args: unknown[]) => { output.push(JSON.stringify(args)) }
@@ -26,7 +30,7 @@ export async function exercise(db: Database) {
       const text = await response.text()
       output.push(text, JSON.stringify(Object.fromEntries(response.headers)))
       check(response.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), "framing")
-      return { status: response.status, text, cookie: response.headers.get("set-cookie") ?? "" }
+      return { status: response.status, text, location: response.headers.get("location"), cookie: response.headers.get("set-cookie") ?? "" }
     }
     env.GATE_ORIGIN = ""
     check((await call("/")).text.includes("GATE_ORIGIN"), "missing origin")
@@ -84,9 +88,9 @@ export async function exercise(db: Database) {
     await call("/logout", {}, cookie)
     check(!(await call("/", undefined, cookie)).text.includes(String(gate.pub)), "session revoked")
 
-    async function assertion(nonce?: string) {
+    async function assertion(nonce?: string, flags = 5) {
       const challenge = nonce ?? JSON.parse((await call("/login/begin", {})).text).challenge
-      const auth = new Uint8Array([...rp, 5, 0, 0, 0, 0])
+      const auth = new Uint8Array([...rp, flags, 0, 0, 0, 0])
       const json = client("webauthn.get", challenge)
       const signed = new Uint8Array([...auth, ...await sha(json)])
       const signature = encode(new Uint8Array(await crypto.subtle.sign(algo, keys.privateKey, signed)))
@@ -135,6 +139,75 @@ export async function exercise(db: Database) {
     }
     check(!db.query("SELECT * FROM approvers").length && !db.query("SELECT * FROM grants").length, "no grants")
     check(!(await call("/", undefined, signedIn)).text.includes(token), "hidden project token")
+    const ref = { source: env.POIMO_URL, project: "demo", goal: "7", version: "1" }
+    const plan = sample(ref, true)
+    const delivered = new Set<string>()
+    const remote = standIn(plan, token, delivered)
+    let offline = true
+    env.remote = async req => {
+      check(req.redirect === "manual", "redirect policy")
+      if (req.method === "POST" && offline) throw Error()
+      return remote(req)
+    }
+    const open = () => call("/plans/demo/7/1", undefined, signedIn)
+    check((await open()).status === 403, "owner has no implicit rights")
+    db.query("INSERT INTO approvers VALUES (?,?)", "demo", person)
+    const read = async () => {
+      const opened = await open()
+      check(opened.status === 303, "snapshot " + opened.text)
+      const snapshot = opened.location!.split("/").pop()!
+      const page = await call(opened.location!, undefined, signedIn)
+      const count = Number(page.text.match(/data-count="(\d+)"/)?.[1])
+      check(count > 10, "large plan split")
+      let proof
+      for (let i = 0; i < count; i++) {
+        const part = JSON.parse((await call("/parts/" + snapshot + "/" + i, undefined, signedIn)).text)
+        check(part.index === i && (!part.proof || i === count - 1), "ordered parts")
+        proof = part.proof
+      }
+      return { snapshot, proof }
+    }
+    const first = await read()
+    const other = await read()
+    advanceHour()
+    const start = () => call("/sign/begin", first, signedIn)
+    const submit = (data: object, view = first) => call("/sign/finish", { ...view, ...data }, signedIn)
+    const expired = await assertion(JSON.parse((await start()).text).challenge)
+    db.query("UPDATE challenges SET expires=0 WHERE nonce=?", expired.challenge)
+    check((await submit(expired)).status === 400, "expired")
+    plan.latest = "2"
+    const signOptions = JSON.parse((await start()).text)
+    check(signOptions.warning.includes("2"), "latest version warning")
+    const valid = await assertion(signOptions.challenge)
+    check((await submit(valid, other)).status === 400, "another plan")
+    check((await submit(await assertion(signOptions.challenge, 1))).status === 400, "missing UV")
+    check((await submit(await assertion())).status === 400, "login cannot sign")
+    db.query("DELETE FROM approvers")
+    db.query("INSERT INTO projects VALUES ('other',?)", random())
+    db.query("INSERT INTO approvers VALUES ('other',?)", person)
+    check((await submit(valid)).status === 400, "different project")
+    db.query("INSERT INTO approvers VALUES ('demo',?)", person)
+    const race = await Promise.all([submit(valid), submit(valid)])
+    check(race.filter(r => r.status === 200).length === 1, "sign once")
+    check((await submit(valid)).status === 400, "replay signature")
+    const receipt = JSON.parse(race.find(r => r.status === 200)!.text).receipt
+    const pending = await call(receipt, undefined, signedIn)
+    check(pending.text.includes("Delivery pending") && pending.text.includes("Latest version is 2"), "pending")
+    offline = false
+    await retry(db, env)
+    const stored = await call(receipt + "/documents", undefined, signedIn)
+    check(stored.text === JSON.stringify(plan.documents), "stored originals")
+    const download = await call(receipt + "/download", undefined, signedIn)
+    check(delivered.has(download.text), "delivered on retry")
+    await verify(String(gate.pub), utf8(download.text), originals(plan.documents), ref)
+    const removed = await assertion(JSON.parse((await start()).text).challenge)
+    db.query("DELETE FROM credentials WHERE id=?", second.id)
+    check((await submit({ ...removed, id: second.id })).status === 400, "removed key")
+    plan.documents.plan = base64(write("plan", { text: "different" }))
+    check((await open()).status === 403, "changed signed version")
+    plan.documents.plan = base64(write("plan", { text: "NEVER SHOW".repeat(21000) }))
+    const big = await open()
+    check(big.status === 413 && big.text.includes("204800") && !big.text.includes("NEVER SHOW"), "oversize")
     db.query("DELETE FROM attempts")
     const { challenge } = JSON.parse((await call("/join/begin", recover)).text)
     const replacement = { ...recover, ...keyFixture(), challenge, clientDataJSON: encode(client("webauthn.create", challenge)) }
