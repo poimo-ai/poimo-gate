@@ -1,0 +1,179 @@
+{
+  "defaults": {
+    "key": "TEST.pub",
+    "receipt": "valid.json",
+    "source": "https://source.invalid",
+    "project": "demo",
+    "goal": "7",
+    "version": "3",
+    "goalFile": "goal",
+    "planFile": "plan",
+    "tasks": [
+      "A",
+      "B"
+    ]
+  },
+  "cases": [
+    {
+      "name": "complete",
+      "result": "valid"
+    },
+    {
+      "name": "reordered",
+      "result": "valid",
+      "tasks": [
+        "B",
+        "A"
+      ]
+    },
+    {
+      "name": "empty list",
+      "result": "valid",
+      "tasks": [],
+      "receipt": "empty.json"
+    },
+    {
+      "name": "other source",
+      "result": "source mismatch",
+      "source": "https://source.invalidx"
+    },
+    {
+      "name": "other project",
+      "result": "project mismatch",
+      "project": "demox"
+    },
+    {
+      "name": "other goal",
+      "result": "goal mismatch",
+      "goal": "7x"
+    },
+    {
+      "name": "other version",
+      "result": "version mismatch",
+      "version": "3x"
+    },
+    {
+      "name": "changed goal",
+      "result": "goal hash mismatch",
+      "goalFile": "changed-goal"
+    },
+    {
+      "name": "changed plan",
+      "result": "plan hash mismatch",
+      "planFile": "changed-plan"
+    },
+    {
+      "name": "changed task",
+      "result": "task hash mismatch",
+      "tasks": [
+        "changed-A",
+        "B"
+      ]
+    },
+    {
+      "name": "missing",
+      "result": "missing task",
+      "tasks": [
+        "A"
+      ]
+    },
+    {
+      "name": "duplicate input",
+      "result": "unexpected task",
+      "tasks": [
+        "A",
+        "A"
+      ]
+    },
+    {
+      "name": "other key",
+      "result": "invalid signature",
+      "key": "OTHER-TEST.pub"
+    },
+    {
+      "name": "changed signature",
+      "result": "invalid signature",
+      "receipt": "flipped.json"
+    },
+    {
+      "name": "example",
+      "result": "wrong type or version",
+      "receipt": "example.json"
+    },
+    {
+      "name": "unknown",
+      "result": "wrong type or version",
+      "receipt": "unknown.json"
+    },
+    {
+      "name": "version",
+      "result": "wrong type or version",
+      "receipt": "version.json"
+    },
+    {
+      "name": "order",
+      "result": "unexpected field",
+      "receipt": "order.json"
+    },
+    {
+      "name": "repeat",
+      "result": "unexpected field",
+      "receipt": "repeat.json"
+    },
+    {
+      "name": "missing",
+      "result": "unexpected field",
+      "receipt": "missing.json"
+    },
+    {
+      "name": "field",
+      "result": "unexpected field",
+      "receipt": "field.json"
+    },
+    {
+      "name": "length",
+      "result": "wrong length",
+      "receipt": "length.json"
+    },
+    {
+      "name": "zero",
+      "result": "invalid length or count",
+      "receipt": "zero.json"
+    },
+    {
+      "name": "extra",
+      "result": "extra bytes",
+      "receipt": "extra.json"
+    },
+    {
+      "name": "utf8",
+      "result": "invalid UTF-8",
+      "receipt": "utf8.json"
+    },
+    {
+      "name": "crlf",
+      "result": "wrong type or version",
+      "receipt": "crlf.json"
+    },
+    {
+      "name": "wrong-id",
+      "result": "key id mismatch",
+      "receipt": "wrong-id.json"
+    },
+    {
+      "name": "duplicate-id",
+      "result": "invalid task id",
+      "receipt": "duplicate-id.json"
+    },
+    {
+      "name": "bad-count",
+      "result": "invalid length or count",
+      "receipt": "bad-count.json"
+    },
+    {
+      "name": "signature only",
+      "result": "invalid signature",
+      "receipt": "signature.json"
+    }
+  ]
+}
