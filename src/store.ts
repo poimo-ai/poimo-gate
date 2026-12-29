@@ -19,6 +19,7 @@ export function initialize(db: Database) {
     "sessions (digest TEXT PRIMARY KEY, person TEXT REFERENCES people(id), expires INTEGER)",
     "snapshots (id TEXT PRIMARY KEY, person TEXT, ref TEXT, hashes TEXT, originals TEXT, count INTEGER, latest TEXT, proof TEXT)",
     "parts (snapshot TEXT, ordinal INTEGER, content TEXT, PRIMARY KEY(snapshot,ordinal))",
+    "retry_cursor (singleton INTEGER PRIMARY KEY, position INTEGER)",
     "receipts (id TEXT PRIMARY KEY, snapshot TEXT, ref TEXT, hashes TEXT, envelope TEXT, delivered INTEGER)",
     "projects (ref TEXT PRIMARY KEY, token TEXT NOT NULL)",
     "approvers (project TEXT REFERENCES projects(ref), person TEXT REFERENCES people(id), PRIMARY KEY(project,person))",
