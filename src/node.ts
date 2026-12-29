@@ -48,5 +48,5 @@ if (import.meta.main) {
   const settings: Settings = { GATE_ORIGIN: process.env.GATE_ORIGIN, POIMO_URL: process.env.POIMO_URL,
     GATE_SETUP_CODE: process.env.GATE_SETUP_CODE, GATE_RECOVERY_CODE: process.env.GATE_RECOVERY_CODE }
   setInterval(() => void retry(db, settings), 60000).unref()
-  server(db, settings).listen(8787, "127.0.0.1")
+  server(db, settings).listen(8787, process.env.GATE_LISTEN ?? "127.0.0.1")
 }
