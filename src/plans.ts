@@ -1,4 +1,4 @@
-import { write, type Document } from "./format.ts"
+import { read, write, type Document } from "./format.ts"
 import { decode, encode, verifyAssertion, type Assertion } from "./passkey.ts"
 import { advance, credential, current, random, spend, type Database } from "./store.ts"
 import { base64, EnvelopeLimit, fetchPlan, inspect, limit, Oversize, request, sample, standIn, type Remote } from "./source.ts"
@@ -103,9 +103,21 @@ export async function planPage(ctx: Context, req: Request, path: string) {
         "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="receipt.json"',
       } })
       const example = ref.project === "example"
+      const receipt = read(example ? "example-receipt" : "receipt",
+        Uint8Array.from(atob(JSON.parse(envelope).receipt), c => c.charCodeAt(0)))
+      const summary = [receipt.project, receipt.goal, receipt.version, receipt.person_name, receipt.signed_at]
+        .map(value => escapeHtml(visible(value))).join(" / ")
+      if (tail === "documents") {
+        const data = db.query("SELECT originals FROM snapshots WHERE id=?", snap.id)[0]!
+        return new Response(String(data.originals), { headers: {
+          "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="documents.json"',
+        } })
+      }
       const status = example ? t("Example only", "Solo ejemplo") : row.delivered ?
         t("Delivered", "Enviado") : t("Delivery pending. We will retry.", "Envío pendiente. Se reintentará.")
       return html(t("Receipt", "Recibo"), `<p>${status}</p><p>${warning(ref, snap.latest, es)}</p>
+        <p>${summary}</p>
+        <a href="/receipts/${id}/documents">${t("Original documents (base64 JSON)", "Documentos originales (JSON base64)")}</a> ·
         <a href="/receipts/${id}/download">${t("Download", "Descargar")}</a>
         <p>${example ? t("Real checkers reject examples.", "El verificador rechaza ejemplos.") :
           t("Run npm run check with the trusted public key, this file, expected references and original documents (see README).",
@@ -128,7 +140,7 @@ export async function planPage(ctx: Context, req: Request, path: string) {
         "Las marcas indican códigos de caracteres, espacios (SP) y saltos de línea (LF).")}</p>
       <section data-id="${id}" data-count="${snap.count}"></section>
       <form id="sign" action="/sign" method="post"><button disabled>${t("Sign", "Firmar")}</button></form>
-      <p role="alert" data-error="${t("Could not complete. Reload to retry.", "No se pudo completar. Recargá para reintentar.")}"></p>
+      <p role="alert" data-browser="${t("Use a browser with passkey support.", "Usá un navegador compatible con llaves de acceso.")}" data-error="${t("Could not complete. Reload to retry.", "No se pudo completar. Recargá para reintentar.")}"></p>
       ${receipts.map(r => `<a href="/receipts/${r.id}">${t("Receipt", "Recibo")}</a>`).join(" ")}
       <script defer src="/auth.js"></script>`, es)
   } catch (error) {
@@ -204,7 +216,16 @@ async function deliver(db: Database, env: PlanSettings, id: string) {
 }
 
 export async function retry(db: Database, env: PlanSettings) {
-  const pending = db.query("SELECT id FROM receipts WHERE delivered=0 LIMIT 10")
+  // Move past failed deliveries too. Persist the cursor across DO evictions.
+  const pending = db.atomic(() => {
+    const cursor = db.query("SELECT position FROM retry_cursor")[0]?.position ?? 0
+    const batch = (after: string | number) => db.query(
+      "SELECT rowid AS position,id FROM receipts WHERE delivered=0 AND rowid>? ORDER BY rowid LIMIT 10", after)
+    let rows = batch(cursor)
+    if (!rows.length && cursor) rows = batch(0)
+    if (rows.length) db.query("INSERT OR REPLACE INTO retry_cursor VALUES (1,?)", rows.at(-1)!.position!)
+    return rows
+  })
   if (!pending.length) return
   await env.schedule?.()
   await Promise.all(pending.map(row => deliver(db, env, String(row.id))))
