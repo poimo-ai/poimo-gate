@@ -1,4 +1,8 @@
+import { management, type Home } from "./manage.ts"
+
 const english = {
+  join: "Create your passkey", recover: "Recover owner access", recovery: "Recovery code",
+  link: "Share this one-use link privately. It expires in one hour. Reload to return.",
   origin: "Set GATE_ORIGIN to the gate’s address.",
   code: "Set GATE_SETUP_CODE to a random code of at least 24 characters.",
   setup: "Set up your gate", name: "Your name", secret: "Setup code",
@@ -9,6 +13,8 @@ const english = {
   limit: "Too many attempts. Wait one minute and try again.",
 }
 const spanish: typeof english = {
+  join: "Creá tu llave", recover: "Recuperar acceso de propietario", recovery: "Código de recuperación",
+  link: "Compartí este enlace de un solo uso en privado. Vence en una hora. Recargá para volver.",
   origin: "Configurá GATE_ORIGIN con la dirección de la puerta.",
   code: "Configurá GATE_SETUP_CODE con un código aleatorio de al menos 24 caracteres.",
   setup: "Configurá tu puerta", name: "Tu nombre", secret: "Código de configuración",
@@ -24,25 +30,31 @@ export function escapeHtml(value: string) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;")
 }
 
-type View = "origin" | "code" | "setup" | "login" | { name: string, pub: string, kid: string }
+type View = "origin" | "code" | "setup" | "login" | Home | "join" | "recover"
 
 export function page(request: Request, view: View, status = 200) {
   const es = /^es\b/i.test(request.headers.get("accept-language") ?? "")
   const t = es ? spanish : english
+  const feedback = `<p role="alert" data-error="${t.error}" data-browser="${t.browser}" data-limit="${t.limit}"></p>`
   let content
   if (typeof view === "object") {
-    content = `<h1>${t.hello} ${escapeHtml(view.name)}</h1>
+    content = `<h1>${t.hello} ${escapeHtml(view.user.name)}</h1>
       <dl><dt>${t.public}</dt><dd>${view.pub}</dd><dt>${t.id}</dt><dd>${view.kid}</dd></dl>
-      <form action="/logout" method="post"><button>${t.logout}</button></form>`
+      <form action="/logout" method="post"><button>${t.logout}</button></form>
+      <dialog><p>${t.link}</p><output></output></dialog>${feedback}
+      ${management(view, es, escapeHtml)}<script defer src="/auth.js"></script>`
   } else if (view === "code" || view === "origin") {
     content = `<h1>${t[view]}</h1>`
   } else {
-    const setup = view === "setup"
-    content = `<h1>${t[view]}</h1><form id="auth" method="post" action="/${view}">
-      ${setup ? `<label>${t.name}<input name="person" maxlength="80" autocomplete="name" required></label>
+    const setup = view !== "login"
+    const action = view === "recover" ? "join" : view
+    content = `<h1>${t[view]}</h1><form id="auth" method="post" action="/${action}">
+      ${view === "recover" ? `<label>${t.recovery}<input type="password" name="grant" required></label>
+        <input type="hidden" name="kind" value="recover">` : ""}
+      ${view === "setup" ? `<label>${t.name}<input name="person" maxlength="80" autocomplete="name" required></label>
         <label>${t.secret}<input name="code" type="password" autocomplete="off" required></label>` : ""}
       <button>${setup ? t.create : t.login}</button>
-      <p role="alert" data-error="${t.error}" data-browser="${t.browser}" data-limit="${t.limit}"></p>
+      ${feedback}${view === "login" ? `<a href="/recover">${t.recover}</a>` : ""}
       </form><script defer src="/auth.js"></script>`
   }
   return new Response(`<!doctype html><html lang="${es ? "es" : "en"}"><meta charset="utf-8">
@@ -52,6 +64,7 @@ export function page(request: Request, view: View, status = 200) {
 }
 
 export const css = `
+dialog{max-width:min(80vw,26rem);overflow-wrap:anywhere}form,li{margin-bottom:1rem}
 body{margin:0;background:#f6f7f2;color:#192b28;font:1.1rem/1.5 system-ui}
 main{max-width:29rem;margin:10vh auto;padding:1.4rem;overflow-wrap:anywhere}
 strong{color:#156052}h1{font-size:1.7rem;line-height:1.2}
@@ -62,37 +75,43 @@ dd{margin:.3rem 0 1.3rem;font:1rem/1.5 monospace}[role=alert]{color:#9e302a}
 `
 
 export const script = `
-const form = document.querySelector('#auth')
-const alert = form.querySelector('[role=alert]')
-const button = form.querySelector('button')
+const alert = document.querySelector('[role=alert]')
+const fragment = location.hash.slice(1)
+if (fragment) history.replaceState(null, '', location.pathname)
 const bytes = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
 const encode = b => btoa(String.fromCharCode(...new Uint8Array(b)))
   .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 
-async function post(step, data) {
-  const r = await fetch(form.action + '/' + step, {
+async function post(form, step, data) {
+  const r = await fetch(form.getAttribute("action") + '/' + step, {
     method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)
   })
   if (!r.ok) throw r.status
   return r.json()
 }
 
-form.onsubmit = async event => {
+for (const form of document.querySelectorAll('#auth,.change')) form.onsubmit = async event => {
+  const button = form.querySelector('button')
   event.preventDefault()
   button.disabled = true
   alert.textContent = ''
   try {
     if (!window.PublicKeyCredential) throw 'browser'
-    const setup = form.getAttribute('action') === '/setup'
-    const {challenge, person, rpId} = await post('begin', Object.fromEntries(new FormData(form)))
-    const name = form.elements.person?.value
+    const path = form.getAttribute('action')
+    const setup = path === '/setup' || path === '/join'
+    const fields = Object.fromEntries(new FormData(form))
+    if (path === '/join' && !fields.kind) fields.grant = fragment
+    const payload = path === '/change' ? {change: fields} : fields
+    const {challenge, person, rpId, name: invited, ids} = await post(form, 'begin', payload)
+    const name = invited || form.elements.person?.value
     const common = { challenge: bytes(challenge), timeout: 110000 }
     const key = setup ? await navigator.credentials.create({publicKey: {
       ...common, rp: {id: rpId, name: 'poimo gate'}, user: {id: bytes(person), name, displayName: name},
       pubKeyCredParams: [-7, -257].map(alg => ({type:'public-key', alg})),
       authenticatorSelection: {residentKey:'required', requireResidentKey:true, userVerification:'required'},
       attestation:'none'
-    }}) : await navigator.credentials.get({publicKey: {...common, rpId, userVerification:'required'}})
+    }}) : await navigator.credentials.get({publicKey: {...common, rpId, userVerification:'required',
+      allowCredentials: ids?.map(id => ({type:'public-key', id:bytes(id)}))}})
     const r = key.response
     const result = {challenge, person, name, id:key.id, clientDataJSON:encode(r.clientDataJSON)}
     if (setup) {
@@ -106,10 +125,17 @@ form.onsubmit = async event => {
       result.signature = encode(r.signature)
       result.userHandle = r.userHandle && encode(r.userHandle)
     }
-    await post('finish', result)
+    const {link} = await post(form, 'finish', path === '/setup' ? result : {...payload, ...result})
+    if (link && fields.action === 'add') return location.replace(link)
+    if (link) {
+      document.querySelector('output').textContent = link
+      document.querySelector('dialog').showModal()
+      return
+    }
     location.replace('/')
   } catch (error) {
     alert.textContent = alert.dataset[error === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
+    alert.scrollIntoView()
     button.disabled = false
   }
 }

@@ -1,8 +1,9 @@
 import { verifyAssertion, verifyRegistration, type Registration, type Assertion } from "./passkey.ts"
 import { css, page, script } from "./pages.ts"
-import { attempt, complete, credential, digest, issue, owner, publicIdentity, random, type Database } from "./store.ts"
+import { changeAccess, redeem } from "./access.ts"
+import { advance, current, enroll, event, signIn, spend, attempt, credential, digest, issue, owner, publicIdentity, random, type Database } from "./store.ts"
 
-export type Settings = { GATE_ORIGIN?: string, GATE_SETUP_CODE?: string }
+export type Settings = { GATE_ORIGIN?: string, GATE_SETUP_CODE?: string, GATE_RECOVERY_CODE?: string }
 
 function site(origin?: string) {
   if (!origin || !URL.canParse(origin)) return
@@ -12,7 +13,7 @@ function site(origin?: string) {
   return { origin, rpId: url.hostname }
 }
 
-type Input = Registration & Assertion & {
+type Input = Parameters<typeof changeAccess>[3] & Parameters<typeof redeem>[3] & Registration & Assertion & {
   code: string, name: string, person: string, challenge: string, userHandle?: string | null
 }
 
@@ -45,20 +46,22 @@ async function route(request: Request, db: Database, env: Settings) {
   const person = owner(db)
   const token = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-gate=([\w-]{43})(?:;|$)/)?.[1]
 
+  const sessionId = token ? await digest(token) : ""
   if (get) {
     if (path === "/auth.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } })
+    if (path === "/join") return page(request, "join")
+    if (path === "/recover" && person) return page(request, "recover")
     if (path !== "/") return deny(404)
     if (!person) return page(request, ready ? "setup" : "code")
-    const user = token && db.query(`SELECT name FROM people JOIN sessions ON people.id=sessions.person
-      WHERE digest=? AND expires>?`, await digest(token), Date.now())[0]
+    const user = current(db, sessionId)
     if (!user) return page(request, "login")
     const { pub, kid } = await publicIdentity(db)
-    return page(request, { name: String(user.name), pub: String(pub), kid: String(kid) })
+    return page(request, { db, user, pub: String(pub), kid: String(kid) })
   }
 
   if (request.method !== "POST" || request.headers.get("origin") !== gate.origin) return deny()
   if (path === "/logout") {
-    if (token) db.query("DELETE FROM sessions WHERE digest=?", await digest(token))
+    if (token) db.query("DELETE FROM sessions WHERE digest=?", sessionId)
     return new Response(null, { status: 303, headers: { ...cookie("", 0), Location: "/" } })
   }
 
@@ -73,7 +76,9 @@ async function route(request: Request, db: Database, env: Settings) {
     return Response.json({ person: id, challenge: issue(db, purpose, id), rpId })
   }
   if (path === "/login/begin" && person)
-    return Response.json({ person, challenge: issue(db, "login", person), rpId })
+    return Response.json({ challenge: issue(db, "login", "*"), rpId })
+  if (path === "/change/begin" || path === "/change/finish")
+    return changeAccess(db, gate, sessionId, body, path.endsWith("/begin"))
 
   const session = random()
   const sessionHash = await digest(session)
@@ -82,12 +87,29 @@ async function route(request: Request, db: Database, env: Settings) {
     if (!name || name.length > 80) return deny()
     const key = await verifyRegistration(body, body.challenge, gate)
     await publicIdentity(db)
-    complete(db, body.challenge, body.person, sessionHash, key, { setup: await digest(code), name })
-  } else if (path === "/login/finish" && person && body.person === person) {
-    if (body.userHandle != null && body.userHandle !== person) return deny()
-    const key = credential(db, person, body.id)
+    const purpose = await digest(code)
+    db.atomic(() => {
+      spend(db, body.challenge, purpose, body.person)
+      if (owner(db)) throw Error("already set up")
+      db.query("INSERT INTO people VALUES (?,?,1)", body.person, name)
+      enroll(db, body.person, key)
+      signIn(db, sessionHash, body.person, key.id)
+      event(db, body.person, "setup", key.id)
+    })
+  } else if (path === "/login/finish" && person) {
+    // Discoverable credentials identify the person only at assertion time.
+    const id = body.userHandle
+    if (!id || (body.person && body.person !== id)) return deny()
+    const key = credential(db, id, body.id)
     const counter = await verifyAssertion(body, key, body.challenge, gate)
-    complete(db, body.challenge, person, sessionHash, key, { counter })
+    db.atomic(() => {
+      spend(db, body.challenge, "login", "*")
+      advance(db, id, key, counter)
+      signIn(db, sessionHash, id, key.id)
+    })
+  } else if (path === "/join/begin" || path === "/join/finish") {
+    const result = await redeem(db, gate, sessionHash, body, env.GATE_RECOVERY_CODE, path.endsWith("/begin"))
+    if (result) return result
   } else return deny()
   return Response.json({}, { headers: cookie(session, 28800) })
 }
