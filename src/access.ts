@@ -12,6 +12,10 @@ function required<T>(value: T | null | undefined): T {
   return value
 }
 
+function validToken(token: unknown) {
+  required(typeof token === "string" && token.trim() && !/[\r\n]/.test(token))
+}
+
 function validate(db: Database, session: string, change: Change) {
   const user = required(current(db, session))
   const { action, target, project, token } = change
@@ -29,7 +33,11 @@ function validate(db: Database, session: string, change: Change) {
       break
     case "project":
       required(/^[a-zA-Z0-9_-]{1,100}$/.test(target) && !target.toLowerCase().startsWith("example"))
-      required(typeof token === "string" && token.trim() && !/[\r\n]/.test(token))
+      validToken(token)
+      break
+    case "replace-token":
+      required(db.query("SELECT ref FROM projects WHERE ref=?", target)[0])
+      validToken(token)
       break
     case "approve":
     case "revoke":
@@ -68,6 +76,7 @@ export async function changeAccess(db: Database, site: Site, session: string, bo
     event(db, user.id, action, subject)
     switch (action) {
       case "project": db.query("INSERT INTO projects VALUES (?,?)", target, token); break
+      case "replace-token": db.query("UPDATE projects SET token=? WHERE ref=?", token, target); break
       case "approve": db.query("INSERT INTO approvers VALUES (?,?)", project, target); break
       case "revoke": db.query("DELETE FROM approvers WHERE project=? AND person=?", project, target); break
       case "remove": retire(db, user.id, target); break

@@ -11,7 +11,7 @@ Choose the permanent hostname **before anyone enrolls**. Passkeys belong to that
 Export a random `GATE_SETUP_CODE` from a password manager (at least 24 characters). Optionally export `POIMO_URL` for a connected gate. With Docker running, use
 
 ```sh
-docker run --detach --name poimo-gate --restart unless-stopped --publish 127.0.0.1:80:8787 --volume poimo-gate-data:/data --env GATE_ORIGIN=http://localhost --env GATE_SETUP_CODE --env GATE_RECOVERY_CODE --env POIMO_URL ghcr.io/poimo-ai/poimo-gate:0.1.0
+docker run --detach --name poimo-gate --restart unless-stopped --publish 127.0.0.1:80:8787 --volume poimo-gate-data:/data --env GATE_ORIGIN=http://localhost --env GATE_SETUP_CODE --env GATE_RECOVERY_CODE --env POIMO_URL ghcr.io/poimo-ai/poimo-gate:0.2.0
 ```
 
 Open the gate, register the owner and sign the short example. Remove the setup code from the environment and recreate the container. The example does not require a connection to poimo. Keep Docker access private because it exposes the environment and storage.
@@ -27,7 +27,7 @@ The archive contains the private signing key, tokens and sessions. Use protected
 ```sh
 umask 077
 docker stop poimo-gate
-docker run --rm --volume poimo-gate-data:/data:ro ghcr.io/poimo-ai/poimo-gate:0.1.0 tar -C /data -cf - . > gate-backup.tar
+docker run --rm --volume poimo-gate-data:/data:ro ghcr.io/poimo-ai/poimo-gate:0.2.0 tar -C /data -cf - . > gate-backup.tar
 docker start poimo-gate
 ```
 
@@ -35,7 +35,7 @@ Restore to a fresh volume only. Use the same image version as the backup.
 
 ```sh
 docker volume create poimo-gate-restored
-docker run --rm -i --volume poimo-gate-restored:/data ghcr.io/poimo-ai/poimo-gate:0.1.0 tar -C /data -xf - < gate-backup.tar
+docker run --rm -i --volume poimo-gate-restored:/data ghcr.io/poimo-ai/poimo-gate:0.2.0 tar -C /data -xf - < gate-backup.tar
 ```
 
 **Restoring an old backup can revive removed passkeys, sessions and approval rights.** Keep the restored gate isolated. Stop and remove the previous container, run the restored one with the original origin and `poimo-gate-restored` in place of `poimo-gate-data`, verify the public key, and review and revoke obsolete access before reconnecting it.
@@ -71,6 +71,8 @@ The gate accepts a canonical HTTPS origin without a path or trailing slash, with
 ## Manage access
 
 Sign in as the owner to invite people, register project references and their poimo tokens, and grant signing rights per person and project. The owner starts with no signing rights. Treat the database as private because it holds the tokens. The gate never displays a saved token. Every change requires passkey confirmation. The owner can review activity on the same page.
+
+To replace a project's token, for example after poimo issues a new one, sign in as the owner and find the project under **Projects**. Paste the new token into **New token**, press **Replace token** and confirm with your passkey. The project keeps its reference, its approvers and its signed receipts. The gate uses the new token from then on, including when it retries receipts still waiting for delivery.
 
 Send invitation and replacement links privately. They work once for one hour. A replacement invalidates all the recipient’s previous passkeys and sessions when used. To recover the existing owner, set a fresh random `GATE_RECOVERY_CODE` of at least 24 characters privately, visit `/recover` and register a new passkey. Remove the setting afterwards. Each recovery code works once.
 

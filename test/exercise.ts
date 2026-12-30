@@ -4,7 +4,7 @@ import { verify } from "../src/verify.ts"
 import { retry } from "../src/plans.ts"
 import { handle } from "../src/gate.ts"
 import { decode, encode } from "../src/passkey.ts"
-import { random, type Database } from "../src/store.ts"
+import { digest, issue, random, type Database } from "../src/store.ts"
 
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message)
@@ -209,6 +209,83 @@ export async function exercise(db: Database, advanceHour = () => {}) {
     const removed = await assertion(JSON.parse((await start()).text).challenge)
     db.query("DELETE FROM credentials WHERE id=?", second.id)
     check((await submit({ ...removed, id: second.id })).status === 400, "removed key")
+    // Replacing a project's token.
+    const invitation = { action: "invite", target: "Member" }
+    const grant = JSON.parse((await finish(invitation, await proof(invitation))).text).link.split("#")[1]
+    const joining = JSON.parse((await call("/join/begin", { grant })).text)
+    const memberKey = keyFixture()
+    const member = (await call("/join/finish", { grant, ...memberKey, challenge: joining.challenge,
+      clientDataJSON: encode(client("webauthn.create", joining.challenge)) })).cookie
+    db.query("INSERT INTO approvers VALUES ('demo',?)", joining.person)
+    const memberProof = async (nonce: string) =>
+      ({ ...await assertion(nonce), id: memberKey.id, person: joining.person, userHandle: joining.person })
+    // A challenge bound to a change that /change/begin refuses, so /change/finish must refuse it too.
+    const bound = async (change: object, session: string, who: string) => issue(db,
+      "change:" + await digest(JSON.stringify([await digest(session.match(/=([\w-]+)/)![1]!), change])), who)
+
+    const signed = await assertion(JSON.parse((await start()).text).challenge)
+    const renewed = random()
+    const accepted = new Set<string>()
+    const sent: (string | null)[] = []
+    const rotated = standIn(plan, renewed, accepted)
+    env.remote = req => { sent.push(req.headers.get("authorization")); return rotated(req) }
+    const waiting = JSON.parse((await submit(signed)).text).receipt
+    await retry(db, env)
+    check((await call(waiting, undefined, signedIn)).text.includes("Delivery pending"), "old token refused")
+    check((await open()).status === 403 && !accepted.size, "old token opens nothing")
+
+    const dump = (...tables: string[]) => JSON.stringify(tables.map(table => db.query(`SELECT * FROM ${table} ORDER BY rowid`)))
+    const everything = () => dump("projects", "approvers", "receipts", "events")
+    const renew = { action: "replace-token", target: "demo", token: renewed }
+    const own = { action: "add" }
+    check((await call("/change/finish", { change: own, ...await memberProof(await bound(own, member, joining.person)) }, member))
+      .status === 200, "bound challenge works for a permitted change")
+    const unchanged = everything()
+    check(!(await call("/", undefined, member)).text.includes("replace-token"), "no replace form for members")
+    for (const step of ["begin", "finish"]) {
+      const body = { change: renew, ...await memberProof(await bound(renew, member, joining.person)) }
+      check((await call("/change/" + step, body, member)).status === 400, "member cannot replace " + step)
+      check((await call("/change/" + step, { change: renew, ...await proof(renew) })).status === 400, "anonymous " + step)
+    }
+    for (const invalid of [{ ...renew, target: "missing" }, { ...renew, target: "DEMO" },
+      ...[undefined, null, 7, ["x"], "", "   ", "a\nb", "a\rb"].map(token => ({ ...renew, token }))]) {
+      check((await changeBegin(invalid)).status === 400, "invalid replacement " + JSON.stringify(invalid))
+      check((await finish(invalid, await assertion(await bound(invalid, signedIn, person)))).status === 400,
+        "invalid replacement finish " + JSON.stringify(invalid))
+    }
+    const confirmed = await proof(renew)
+    check((await finish(renew, {})).status === 400, "replacement needs a passkey")
+    check((await finish({ ...renew, token: random() }, confirmed)).status === 400, "token substituted")
+    check((await finish({ ...renew, target: "other" }, confirmed)).status === 400, "project substituted")
+    check(everything() === unchanged, "refused replacements change nothing")
+
+    const others = () => JSON.stringify(db.query("SELECT * FROM projects WHERE ref<>'demo'"))
+    const preserved = dump("approvers", "receipts", "snapshots", "parts")
+    const untouched = others()
+    check((await finish(renew, confirmed)).status === 200, "replace token")
+    check((await finish(renew, confirmed)).status === 400, "replay replacement")
+    check(db.query("SELECT token FROM projects WHERE ref='demo'")[0]?.token === renewed, "token replaced")
+    check(others() === untouched && dump("approvers", "receipts", "snapshots", "parts") === preserved,
+      "only that token changed")
+    const last = db.query("SELECT * FROM events ORDER BY id DESC LIMIT 1")[0]
+    check(last?.action === "replace-token" && last.target === "demo", "replacement recorded")
+    check((await call("/", undefined, signedIn)).text.includes("<button>Replace token</button>"), "replace form")
+    const spanish = await handle(new Request(origin, { headers: { cookie: signedIn, "accept-language": "es" } }), db, env)
+    const translated = await spanish.text()
+    output.push(translated)
+    check(translated.includes("<button>Reemplazar token</button>") && translated.includes("Nuevo token"), "Spanish form")
+
+    sent.length = 0
+    check((await open()).status === 303, "new token opens the plan")
+    check((await call("/plans/demo/7/1", undefined, member)).status === 303, "member keeps approval rights")
+    await retry(db, env)
+    const retried = await call(waiting + "/download", undefined, signedIn)
+    check(accepted.has(retried.text), "pending receipt delivered with the new token")
+    check((await call(waiting, undefined, signedIn)).text.includes("<p>Delivered</p>"), "marked delivered")
+    check(sent.length === 3 && sent.every(value => value === "Bearer " + renewed), "only the new token is sent")
+    check((await call(receipt + "/download", undefined, signedIn)).text === download.text, "earlier receipt kept")
+    check(!dump("events", "challenges").includes(renewed), "token kept out of events")
+
     plan.documents.plan = base64(write("plan", { text: "different" }))
     check((await open()).status === 403, "changed signed version")
     plan.documents.plan = base64(write("plan", { text: "NEVER SHOW".repeat(21000) }))
@@ -219,13 +296,14 @@ export async function exercise(db: Database, advanceHour = () => {}) {
     const replacement = { ...recover, ...keyFixture(), challenge, clientDataJSON: encode(client("webauthn.create", challenge)) }
     check((await call("/join/finish", replacement)).status === 200, "recover existing owner")
     check((await call("/join/begin", recover)).status === 400, "recovery once")
-    check(db.query("SELECT * FROM people").length === 1 && db.query("SELECT id FROM credentials")[0]?.id === replacement.id,
+    const ownerKeys = db.query("SELECT id FROM credentials WHERE person=?", person)
+    check(db.query("SELECT * FROM people").length === 2 && ownerKeys.length === 1 && ownerKeys[0]?.id === replacement.id,
       "recovery replaced old keys")
     check(!(await call("/", undefined, signedIn)).text.includes(String(gate.pub)), "old session revoked")
     check((await login(await assertion())).status === 400, "removed credential")
     const secret = String(gate.secret)
     const raw = decode(secret).slice(-32)
-    for (const value of [secret, encode(raw), btoa(String.fromCharCode(...raw)), code, token, recovery])
+    for (const value of [secret, encode(raw), btoa(String.fromCharCode(...raw)), code, token, renewed, recovery])
       check(!output.some(s => s.includes(value)), "secret leaked")
   } finally {
     Object.assign(console, logs)
