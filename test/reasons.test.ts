@@ -156,15 +156,15 @@ test("owner reads each plan unavailable reason in Chrome", async t => {
   settings.POIMO_URL = "https://test.invalid"
   assert.match(await show("/plans/demo/7/1"), /Add project/)
 
-  await page.goto(local)
+  await page.goto(local + "/projects")
   await page.getByLabel("Project reference").fill("demo")
   await page.getByLabel("poimo token").fill(token)
   await page.getByRole("button", { name: "Add project" }).click()
-  await page.getByRole("heading", { name: "demo" }).waitFor()
+  await page.getByRole("link", { name: "demo" }).waitFor()
   assert.match(await show("/plans/demo/7/1"), /Make approver/)
   await page.screenshot({ path: "review-unavailable-approver.png" })
 
-  await page.goto(local)
+  await page.goto(local + "/projects/demo")
   await page.getByRole("button", { name: "Make approver" }).last().click()
   await page.getByText("Revoke approval rights").waitFor()
 

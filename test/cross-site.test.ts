@@ -165,10 +165,12 @@ for (const name of ["chrome", "firefox"] as const) {
     await page.getByLabel("Setup code").fill(settings.GATE_SETUP_CODE)
     await page.getByRole("button").click()
     await page.getByText("Signed in as Owner").waitFor()
+    await page.goto(origin + "/projects")
     await page.getByLabel("Project reference").fill("demo")
     await page.getByLabel("poimo token").fill(token)
     await page.getByRole("button", { name: "Add project" }).click()
-    await page.getByRole("heading", { name: "demo" }).waitFor()
+    await page.getByRole("link", { name: "demo" }).waitFor()
+    await page.goto(origin + "/projects/demo")
     await page.getByRole("button", { name: "Make approver" }).last().click()
     await page.getByText("Revoke approval rights").waitFor()
 
@@ -190,6 +192,7 @@ for (const name of ["chrome", "firefox"] as const) {
     await signedIn.popup.close()
     await signedIn.tab.close()
 
+    await page.goto(origin + "/account")
     await page.getByText("Sign out").click()
     await page.getByRole("button", { name: "Sign in with a passkey" }).waitFor()
 

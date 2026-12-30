@@ -70,9 +70,9 @@ The gate accepts a canonical HTTPS origin without a path or trailing slash, with
 
 ## Manage access
 
-Sign in as the owner to invite people, register project references and their poimo tokens, and grant signing rights per person and project. The owner starts with no signing rights. Treat the database as private because it holds the tokens. The gate never displays a saved token. Every change requires passkey confirmation. The owner can review activity on the same page.
+Sign in as the owner to invite people from **People**, register project references and their poimo tokens from **Projects**, and grant signing rights on each project's page. The owner starts with no signing rights. Treat the database as private because it holds the tokens. The gate never displays a saved token. Every change requires passkey confirmation. The owner can review activity on **Activity**. Home lists the plans you signed lately. Sign out is on **Your account**.
 
-To replace a project's token, for example after poimo issues a new one, sign in as the owner and find the project under **Projects**. Paste the new token into **New token**, press **Replace token** and confirm with your passkey. The project keeps its reference, its approvers and its signed receipts. The gate uses the new token from then on, including when it retries receipts still waiting for delivery.
+To replace a project's token, for example after poimo issues a new one, sign in as the owner, open **Projects**, open the project, paste the new token into **New token**, press **Replace token** and confirm with your passkey. The project keeps its reference, its approvers and its signed receipts. The gate uses the new token from then on, including when it retries receipts still waiting for delivery.
 
 Send invitation and replacement links privately. They work once for one hour. A replacement invalidates all the recipient’s previous passkeys and sessions when used. To recover the existing owner, set a fresh random `GATE_RECOVERY_CODE` of at least 24 characters privately, visit `/recover` and register a new passkey. Remove the setting afterwards. Each recovery code works once.
 
@@ -80,7 +80,7 @@ Anyone signed in can add a backup passkey or remove a passkey if another remains
 
 ## Review and sign
 
-Open the short or large example from the owner's home page. They run locally, even without a poimo connection. Signing an example produces a distinct example receipt which the real checker refuses.
+Open the short or large example from the quiet links on the owner's Home page. They run locally, even without a poimo connection. Signing an example produces a distinct example receipt which the real checker refuses.
 
 For a connected project, set `POIMO_URL` to the canonical HTTPS origin of the poimo installation. The [gate API](docs/api.md) describes the two calls the source must implement. Open `/plans/PROJECT/GOAL/VERSION` as an explicit approver. The gate saves the original documents and displays all fields as source. It marks unusual characters by code point, counts long runs of spaces and line breaks, and shows both the label and the destination of Markdown links. Sign becomes available after all sections load. Reading has no deadline. If your session ends, sign back in to the same snapshot.
 

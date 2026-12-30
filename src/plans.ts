@@ -3,7 +3,7 @@ import { decode, encode, verifyAssertion, type Assertion } from "./passkey.ts"
 import { advance, credential, current, random, spend, type Database } from "./store.ts"
 import { base64, EnvelopeLimit, exactSource, fetchPlan, inspect, limit, Oversize, request, sample, SourceStatus, standIn, type Remote } from "./source.ts"
 import { parts, visible } from "./visible.ts"
-import { escapeHtml, page } from "./pages.ts"
+import { escapeHtml, frame, page, when, type Viewer } from "./pages.ts"
 import type { Expected } from "./verify.ts"
 
 export type PlanSettings = {
@@ -77,11 +77,12 @@ function warning(ref: Expected, latest: string, es: boolean) {
   return (es ? "Hay otra versión. La última es " : "Another version is available. Latest version is ") + latest
 }
 
-function html(title: string, body: string, es: boolean, status = 200) {
-  return new Response(`<!doctype html><html lang="${es ? "es" : "en"}"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-    <link rel="stylesheet" href="/gate.css"><main class="review"><a href="/">poimo gate</a>
-    <h1>${title}</h1>${body}</main></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8" } })
+function html(req: Request, user: Viewer, title: string, body: string, status = 200) {
+  return frame(req, { title, user, status, main: "review", body: `<h1>${title}</h1>${body}` })
+}
+
+export function canReadRef(db: Database, env: PlanSettings, session: string, ref: Expected) {
+  return !closedAccess({ db, env, session, site: { origin: "", rpId: "" } }, ref)
 }
 
 const reasons = ["access", "address", "project", "approver", "token", "version", "answer", "unusable"] as const
@@ -102,22 +103,22 @@ const reasonText: ReasonText = {
       "Falta POIMO_URL o no es la dirección exacta de poimo. Pedile al propietario de la puerta que configure POIMO_URL con la dirección exacta de poimo."],
   },
   project: {
-    owner: ["This project is not in the gate. Choose Add project, with the reference and token poimo shows.",
-      "Este proyecto no está en la puerta. Elegí Agregar proyecto, con la referencia y el token que muestra poimo."],
+    owner: ["This project is not in the gate. Open Projects and choose Add project, with the reference and token poimo shows.",
+      "Este proyecto no está en la puerta. Abrí Proyectos y elegí Agregar proyecto, con la referencia y el token que muestra poimo."],
     other: ["You cannot open this plan here. Ask the gate's owner for access.",
       "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
   },
   approver: {
-    owner: ["You are not an approver for this project. Choose Make approver.",
-      "No tenés permiso para firmar este proyecto. Elegí Dar permiso para firmar."],
+    owner: ["You are not an approver for this project. Open the project's page and choose Make approver.",
+      "No tenés permiso para firmar este proyecto. Abrí la página del proyecto y elegí Dar permiso para firmar."],
     other: ["You cannot open this plan here. Ask the gate's owner for access.",
       "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
   },
   token: {
-    owner: ["poimo refused this project's token. Check the project's reference; if it is right, replace the token in poimo and then in the gate with Replace token.",
-      "poimo rechazó el token de este proyecto. Revisá la referencia del proyecto; si es correcta, reemplazá el token en poimo y después en la puerta con Reemplazar token."],
-    other: ["poimo refused this project's token. Ask the gate's owner to check the project's reference and, if it is right, replace the token in poimo and then in the gate with Replace token.",
-      "poimo rechazó el token de este proyecto. Pedile al propietario de la puerta que revise la referencia del proyecto y, si es correcta, reemplace el token en poimo y después en la puerta con Reemplazar token."],
+    owner: ["poimo refused this project's token. Check the project's reference; if it is right, replace the token in poimo and then on the project's page with Replace token.",
+      "poimo rechazó el token de este proyecto. Revisá la referencia del proyecto; si es correcta, reemplazá el token en poimo y después en la página del proyecto con Reemplazar token."],
+    other: ["poimo refused this project's token. Ask the gate's owner to check the project's reference and, if it is right, replace the token in poimo and then on the project's page with Replace token.",
+      "poimo rechazó el token de este proyecto. Pedile al propietario de la puerta que revise la referencia del proyecto y, si es correcta, reemplace el token en poimo y después en la página del proyecto con Reemplazar token."],
   },
   version: {
     owner: ["poimo does not have that plan version. Open the link again from the goal in poimo; if it repeats, check POIMO_URL.",
@@ -139,9 +140,9 @@ const reasonText: ReasonText = {
   },
 }
 
-function unavailable(reason: Reason, owner: boolean, es: boolean) {
+function unavailable(req: Request, user: Viewer, reason: Reason, owner: boolean, es: boolean) {
   const pair = reasonText[reason][owner ? "owner" : "other"]
-  return html(es ? "Plan no disponible" : "Plan unavailable", pair[es ? 1 : 0], es, 403)
+  return html(req, user, es ? "Plan no disponible" : "Plan unavailable", `<p>${pair[es ? 1 : 0]}</p>`, 403)
 }
 
 function reasonOf(error: unknown): Reason {
@@ -174,14 +175,14 @@ function closedAccess(ctx: Context, ref: Expected): Reason | undefined {
   if (!allowed) return "approver"
 }
 
-function held(ctx: Context, id: string, es: boolean) {
+function held(ctx: Context, req: Request, id: string, es: boolean) {
   const user = current(ctx.db, ctx.session)
   const owner = Boolean(user?.owner)
   const snap = ctx.db.query("SELECT id,person,ref,hashes,count,latest,proof FROM snapshots WHERE id=?", id)[0] as Snapshot | undefined
-  if (!user || !snap || user.id !== snap.person) return unavailable("access", owner, es)
+  if (!user || !snap || user.id !== snap.person) return unavailable(req, user ?? { name: "", owner: 0 }, "access", owner, es)
   const ref: Expected = JSON.parse(snap.ref)
   const reason = closedAccess(ctx, ref)
-  if (reason) return unavailable(reason, owner, es)
+  if (reason) return unavailable(req, user, reason, owner, es)
   return { snap, ref }
 }
 
@@ -197,30 +198,30 @@ export async function planPage(ctx: Context, req: Request, path: string) {
       const project = match[1]!
       const owner = Boolean(user.owner)
       if (project === "example") {
-        if (!owner || !["short", "large"].includes(match[2]!) || match[3] !== "1") return unavailable("access", owner, es)
+        if (!owner || !["short", "large"].includes(match[2]!) || match[3] !== "1") return unavailable(req, user, "access", owner, es)
       } else {
         const allowed = db.query("SELECT 1 FROM approvers WHERE project=? AND person=?", project, user.id)[0]
-        if (!owner && !allowed) return unavailable("access", false, es)
-        if (!exactSource(env.POIMO_URL)) return unavailable("address", owner, es)
+        if (!owner && !allowed) return unavailable(req, user, "access", false, es)
+        if (!exactSource(env.POIMO_URL)) return unavailable(req, user, "address", owner, es)
         if (!db.query("SELECT 1 FROM projects WHERE ref=?", project)[0])
-          return unavailable(owner ? "project" : "access", owner, es)
-        if (!allowed) return unavailable("approver", true, es)
+          return unavailable(req, user, owner ? "project" : "access", owner, es)
+        if (!allowed) return unavailable(req, user, "approver", true, es)
       }
       try {
         return await openPlan(ctx, { source: project === "example" ? "https://example.invalid" : env.POIMO_URL!,
           project, goal: match[2]!, version: match[3]! })
       } catch (error) {
         if (error instanceof EnvelopeLimit || error instanceof Oversize) throw error
-        if (!exactSource(env.POIMO_URL) && project !== "example") return unavailable("address", owner, es)
-        return unavailable(reasonOf(error), owner, es)
+        if (!exactSource(env.POIMO_URL) && project !== "example") return unavailable(req, user, "address", owner, es)
+        return unavailable(req, user, reasonOf(error), owner, es)
       }
     }
     const [, route, id, tail] = path.split("/")
     if (!id) throw Error()
     if (route === "receipts") {
       const row = db.query("SELECT * FROM receipts WHERE id=?", id)[0]
-      if (!row) return unavailable("access", Boolean(user.owner), es)
-      const heldSnap = held(ctx, String(row.snapshot), es)
+      if (!row) return unavailable(req, user, "access", Boolean(user.owner), es)
+      const heldSnap = held(ctx, req, String(row.snapshot), es)
       if (heldSnap instanceof Response) return heldSnap
       const { snap, ref } = heldSnap
       const envelope = String(row.envelope)
@@ -230,7 +231,7 @@ export async function planPage(ctx: Context, req: Request, path: string) {
       const example = ref.project === "example"
       const receipt = read(example ? "example-receipt" : "receipt",
         Uint8Array.from(atob(JSON.parse(envelope).receipt), c => c.charCodeAt(0)))
-      const summary = [receipt.project, receipt.goal, receipt.version, receipt.person_name, receipt.signed_at]
+      const summary = [receipt.project, receipt.goal, receipt.version, receipt.person_name]
         .map(value => escapeHtml(visible(value))).join(" / ")
       if (tail === "documents") {
         const data = db.query("SELECT originals FROM snapshots WHERE id=?", snap.id)[0]!
@@ -240,16 +241,16 @@ export async function planPage(ctx: Context, req: Request, path: string) {
       }
       const status = example ? t("Example only", "Solo ejemplo") : row.delivered ?
         t("Delivered", "Enviado") : t("Delivery pending. We will retry.", "Envío pendiente. Se reintentará.")
-      return html(t("Receipt", "Recibo"), `<p>${status}</p><p>${warning(ref, snap.latest, es)}</p>
-        <p>${summary}</p>
+      return html(req, user, t("Receipt", "Recibo"), `<p>${status}</p><p>${warning(ref, snap.latest, es)}</p>
+        <p>${summary}</p><p>${when(receipt.signed_at)}</p>
         <a href="/receipts/${id}/documents">${t("Original documents (base64 JSON)", "Documentos originales (JSON base64)")}</a> ·
         <a href="/receipts/${id}/download">${t("Download", "Descargar")}</a>
         <p>${example ? t("Real checkers reject examples.", "El verificador rechaza ejemplos.") :
           t("Run npm run check with the trusted public key, this file, expected references and original documents (see README).",
             "Usá npm run check con la clave pública de confianza, este archivo, las referencias esperadas y los documentos originales (ver README).")}</p>
-        <pre>${escapeHtml(envelope)}</pre><a href="/read/${snap.id}">${t("Read plan", "Leer plan")}</a>`, es)
+        <pre>${escapeHtml(envelope)}</pre><a href="/read/${snap.id}">${t("Read plan", "Leer plan")}</a>`)
     }
-    const heldSnap = held(ctx, id, es)
+    const heldSnap = held(ctx, req, id, es)
     if (heldSnap instanceof Response) return heldSnap
     const { snap, ref } = heldSnap
     if (route === "parts") {
@@ -261,21 +262,20 @@ export async function planPage(ctx: Context, req: Request, path: string) {
     }
     if (route !== "read") throw Error()
     const receipts = db.query("SELECT id FROM receipts WHERE snapshot=?", id)
-    return html(t("Review plan", "Revisar plan"), `<p>${escapeHtml(ref.source)} / ${ref.project} / ${ref.goal} / ${ref.version}</p>
+    return html(req, user, t("Review plan", "Revisar plan"), `<p>${escapeHtml(ref.source)} / ${ref.project} / ${ref.goal} / ${ref.version}</p>
       <p id="warning">${warning(ref, snap.latest, es)}</p>
       <p>${t("Markers show character codes, spaces (SP) and line breaks (LF).",
         "Las marcas indican códigos de caracteres, espacios (SP) y saltos de línea (LF).")}</p>
       <section data-id="${id}" data-count="${snap.count}"></section>
-      <form id="sign" action="/sign" method="post"><button disabled>${t("Sign", "Firmar")}</button></form>
+      <form id="sign" action="/sign" method="post"><button class="primary" disabled>${t("Sign", "Firmar")}</button></form>
       <p role="alert" data-browser="${t("Use a browser with passkey support.", "Usá un navegador compatible con llaves de acceso.")}" data-error="${t("Could not complete. Reload to retry.", "No se pudo completar. Recargá para reintentar.")}"></p>
-      ${receipts.map(r => `<a href="/receipts/${r.id}">${t("Receipt", "Recibo")}</a>`).join(" ")}
-      <script defer src="/auth.js"></script>`, es)
+      ${receipts.map(r => `<a href="/receipts/${r.id}">${t("Receipt", "Recibo")}</a>`).join(" ")}`)
   } catch (error) {
-    if (error instanceof EnvelopeLimit) return html(t("Response too large", "Respuesta demasiado grande"),
-      `<p>≥ ${error.message} bytes / ${t("limit", "límite")} 524288 bytes</p>`, es, 413)
-    if (error instanceof Oversize) return html(t("Plan too large", "Plan demasiado grande"),
-      `<p>${error.size} bytes / ${t("limit", "límite")} ${limit} bytes</p>`, es, 413)
-    return unavailable(reasonOf(error), Boolean(user.owner), es)
+    if (error instanceof EnvelopeLimit) return html(req, user, t("Response too large", "Respuesta demasiado grande"),
+      `<p>≥ ${error.message} bytes / ${t("limit", "límite")} 524288 bytes</p>`, 413)
+    if (error instanceof Oversize) return html(req, user, t("Plan too large", "Plan demasiado grande"),
+      `<p>${error.size} bytes / ${t("limit", "límite")} ${limit} bytes</p>`, 413)
+    return unavailable(req, user, reasonOf(error), Boolean(user.owner), es)
   }
 }
 

@@ -1,4 +1,4 @@
-import { management, type Home } from "./manage.ts"
+import { visible } from "./visible.ts"
 
 const english = {
   backup: "Open this link on your backup device within two minutes. Keep it private.",
@@ -13,6 +13,9 @@ const english = {
   error: "Couldn’t finish. Check your details and try again.",
   browser: "Try a different browser that supports passkeys.",
   limit: "Too many attempts. Wait one minute and try again.",
+  home: "Home", projects: "Projects", people: "People", account: "Your account", activity: "Activity",
+  menu: "Menu", copy: "Copy", copied: "Copied", copySelect: "Copy the selection",
+  missing: "Page not found", forbidden: "You cannot open this page.",
 }
 const spanish: typeof english = {
   backup: "Abrí este enlace en tu otro dispositivo en dos minutos. Mantenelo en privado.",
@@ -27,64 +30,197 @@ const spanish: typeof english = {
   error: "No se pudo completar la operación. Revisá los datos y volvé a intentarlo.",
   browser: "Probá con otro navegador compatible con llaves de acceso.",
   limit: "Demasiados intentos. Esperá un minuto y volvé a intentarlo.",
+  home: "Inicio", projects: "Proyectos", people: "Personas", account: "Tu cuenta", activity: "Actividad",
+  menu: "Menú", copy: "Copiar", copied: "Copiado", copySelect: "Copiá la selección",
+  missing: "Página no encontrada", forbidden: "No podés abrir esta página.",
 }
+
+export type Words = typeof english
+export type Viewer = { name: string, owner: number }
 
 export function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;")
 }
 
-type View = "origin" | "code" | "shortCode" | "setup" | "login" | Home | "join" | "recover"
+export function language(request: Request) {
+  const es = /^es\b/i.test(request.headers.get("accept-language") ?? "")
+  return { es, t: es ? spanish : english }
+}
+
+export function when(iso: string) {
+  const stamp = iso.replace("T", " ").replace(/\.\d+Z$/, "").replace(/Z$/, "")
+  return `<time datetime="${escapeHtml(iso)}">${escapeHtml(stamp)} UTC</time>`
+}
+
+export function shortenMarked(marked: string, limit = 160) {
+  if (marked.length <= limit) return marked
+  let end = limit
+  if (/[\uDC00-\uDFFF]/.test(marked[end] ?? "")) end--
+  const slice = marked.slice(0, end)
+  const open = slice.lastIndexOf("⟦")
+  const close = slice.lastIndexOf("⟧")
+  if (open > close) end = open
+  return marked.slice(0, end) + "…"
+}
+
+export function planTitle(raw: string, es: boolean) {
+  const marked = visible(raw)
+  if (!marked.trim()) return { text: es ? "Sin título" : "Untitled", empty: true }
+  return { text: shortenMarked(marked), empty: false }
+}
+
+export function shortVersion(version: string) {
+  return version.length > 12 ? version.slice(0, 8) + "…" : version
+}
+
+function nav(path: string, user: Viewer, t: Words) {
+  const items: [string, string][] = [["/", t.home]]
+  if (user.owner) items.push(["/projects", t.projects], ["/people", t.people])
+  items.push(["/account", t.account])
+  if (user.owner) items.push(["/activity", t.activity])
+  const current = (href: string) => href === "/" ? path === "/" : path === href || path.startsWith(href + "/")
+  const links = items.map(([href, label]) =>
+    `<a href="${href}"${current(href) ? ' aria-current="page"' : ""}>${label}</a>`).join("")
+  return `<nav class="tabs">${links}</nav>
+    <details class="menu"><summary>${t.menu}</summary><nav class="pop">${links}</nav></details>`
+}
+
+export function frame(request: Request, options: {
+  title: string, body: string, status?: number, user?: Viewer, main?: string
+}) {
+  const { es, t } = language(request)
+  const path = new URL(request.url).pathname
+  const user = options.user
+  const header = user
+    ? `<header><div class="wrap bar"><a class="logo" href="/">poimo <span>gate</span></a>
+        <span class="who">${t.hello} ${escapeHtml(user.name)}</span>${nav(path, user, t)}</div></header>`
+    : `<header><div class="wrap bar"><strong class="logo">poimo <span>gate</span></strong></div></header>`
+  return new Response(`<!doctype html><html lang="${es ? "es" : "en"}"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(options.title)}</title>
+    <link rel="stylesheet" href="/gate.css">${header}
+    <main class="wrap ${options.main ?? ""}">${options.body}</main>
+    <script defer src="/auth.js"></script></html>`,
+    { status: options.status ?? 200, headers: { "Content-Type": "text/html; charset=utf-8" } })
+}
+
+export function notice(request: Request, title: string, status: number, user?: Viewer) {
+  return frame(request, { title, status, user, body: `<h1>${escapeHtml(title)}</h1>` })
+}
+
+type View = "origin" | "code" | "shortCode" | "setup" | "login" | "join" | "recover"
 
 export function page(request: Request, view: View, status = 200) {
-  const es = /^es\b/i.test(request.headers.get("accept-language") ?? "")
-  const t = es ? spanish : english
+  const { t } = language(request)
   const feedback = `<p role="alert" data-error="${t.error}" data-browser="${t.browser}" data-limit="${t.limit}"></p>`
-  let content
-  if (typeof view === "object") {
-    content = `<h1>${t.hello} ${escapeHtml(view.user.name)}</h1>
-      <dl><dt>${t.public}</dt><dd>${view.pub}</dd><dt>${t.id}</dt><dd>${view.kid}</dd></dl>
-      <form action="/logout" method="post"><button>${t.logout}</button></form>
-      <dialog><p data-backup="${t.backup}">${t.link}</p><output><a></a></output></dialog>${feedback}
-      ${management(view, es, escapeHtml)}<script defer src="/auth.js"></script>`
-  } else if (view === "code" || view === "shortCode" || view === "origin") {
-    content = `<h1>${t[view]}</h1>`
+  let body: string
+  if (view === "code" || view === "shortCode" || view === "origin") {
+    body = `<h1>${t[view]}</h1>`
   } else {
     const setup = view !== "login"
     const action = view === "recover" ? "join" : view
-    content = `<h1>${t[view]}</h1><form id="auth" method="post" action="/${action}">
+    body = `<h1>${t[view]}</h1><form id="auth" method="post" action="/${action}">
       ${view === "recover" ? `<label>${t.recovery}<input type="password" name="grant" required></label>
         <input type="hidden" name="kind" value="recover">` : ""}
       ${view === "setup" ? `<label>${t.name}<input name="person" maxlength="80" autocomplete="name" required></label>
         <label>${t.secret}<input name="code" type="password" autocomplete="off" required></label>` : ""}
-      <button>${setup ? t.create : t.login}</button>
-      ${feedback}${view === "login" ? `<a href="/recover">${t.recover}</a>` : ""}
-      </form><script defer src="/auth.js"></script>`
+      <button class="primary">${setup ? t.create : t.login}</button>
+      ${feedback}${view === "login" ? `<p><a href="/recover">${t.recover}</a></p>` : ""}
+      </form>
+      <dialog><p data-backup="${t.backup}">${t.link}</p><output><a></a></output></dialog>`
   }
-  return new Response(`<!doctype html><html lang="${es ? "es" : "en"}"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>poimo gate</title>
-    <link rel="stylesheet" href="/gate.css"><main><strong>poimo gate</strong>${content}</main></html>`,
-    { status, headers: { "Content-Type": "text/html; charset=utf-8" } })
+  return frame(request, { title: "poimo gate", body, status, main: "auth" })
 }
 
 export const css = `
-dialog{max-width:min(80vw,26rem);overflow-wrap:anywhere}form,li{margin-bottom:1rem}
-.review{max-width:52rem;margin-top:1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;
-font:1rem/1.55 monospace;font-variant-ligatures:none;background:white;padding:1rem;direction:ltr;unicode-bidi:isolate}
-body{margin:0;background:#f6f7f2;color:#192b28;font:1.1rem/1.5 system-ui}
-main{max-width:29rem;margin:10vh auto;padding:1.4rem;overflow-wrap:anywhere}
-strong{color:#156052}h1{font-size:1.7rem;line-height:1.2}
-input,button{font:inherit;padding:.75rem;box-sizing:border-box;border-radius:.45rem;width:100%}
-input{display:block;border:1px solid #657571;margin:.3rem 0 1rem}
-button{cursor:pointer;background:#105649;color:white;border:0}button:disabled{opacity:.6}
-dd{margin:.3rem 0 1.3rem;font:1rem/1.5 monospace}[role=alert]{color:#9e302a}
+*{box-sizing:border-box}
+body{margin:0;color:#18181b;background:#fafafa;font:400 .875rem/1.25rem ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+h1{font-size:1.5rem;line-height:2rem;letter-spacing:-.025em;margin:0 0 1.5rem;font-weight:600}
+h2{font-size:.875rem;line-height:1.25rem;margin:0 0 .75rem;font-weight:600}
+p{margin:.25rem 0 0}
+a{color:inherit}
+.wrap{max-width:68rem;margin:auto;padding:0 2rem}
+header{background:#fff;border-bottom:1px solid #e4e4e7}
+.bar{display:flex;align-items:center;gap:.75rem;min-height:3.5rem;flex-wrap:wrap}
+.logo{font-size:1rem;letter-spacing:-.025em;font-weight:600;text-decoration:none}
+.logo span{font-weight:400;color:#71717a}
+.who{margin-left:auto;color:#71717a;font-size:.8125rem}
+.tabs{display:flex;gap:.25rem;width:100%}
+.tabs a{display:block;padding:.5rem .75rem;color:#3f3f46;text-decoration:none;font-weight:500;border-bottom:2px solid transparent}
+.tabs a[aria-current]{color:#18181b;border-color:#18181b}
+.menu{display:none}
+main.wrap{padding-top:2.5rem;padding-bottom:6rem}
+main.auth{max-width:29rem}
+label{display:block;font-weight:500;color:#3f3f46;margin:0 0 1rem}
+input{display:block;width:100%;margin-top:.25rem;padding:.5rem .75rem;font:inherit;border:1px solid #d4d4d8;border-radius:6px;background:#fff}
+button{font:inherit;font-weight:500;border-radius:6px;padding:.375rem .75rem;border:1px solid #d4d4d8;background:#fff;color:#18181b;cursor:pointer}
+button:hover,a.quiet:hover{background:#f4f4f5}
+button.primary{background:#18181b;color:#fff;border:0;min-height:2.75rem;padding:0 1.25rem;font-size:1rem}
+button.primary:hover{background:#3f3f46}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:2px solid #18181b;outline-offset:2px}
+.panel{background:#fff;border:1px solid #e4e4e7;border-radius:8px;overflow:hidden}
+.entry{display:grid;grid-template-columns:1fr 11rem 8rem;gap:1rem;align-items:center;padding:1rem 1.25rem;border-top:1px solid #f0f0f2;text-decoration:none;color:inherit}
+.entry:first-child{border:0}
+.plan{display:block;font-weight:500;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none;direction:ltr;unicode-bidi:isolate}
+.refs,.meta,time{font-size:.8125rem;line-height:1.125rem;color:#71717a}
+.state{display:flex;align-items:center;gap:.5rem;color:#3f3f46;font-size:.8125rem}
+.state:before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:#16a34a;flex:none}
+.state.pending:before{background:#d97706}
+.state.example:before{background:#71717a}
+.empty{padding:2rem 1.25rem}
+.keys{margin-top:2.25rem}
+.keygrid{display:grid;grid-template-columns:.9fr 1.1fr;gap:1.5rem}
+.keyline{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.5rem;color:#3f3f46}
+code,pre{font:400 .8125rem/1.375rem ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;direction:ltr;unicode-bidi:isolate;font-variant-ligatures:none;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+code{user-select:all}
+.quiet{color:#71717a}
+.stack{display:grid;gap:1rem}
+.row{display:flex;justify-content:space-between;gap:1rem;align-items:center;padding:.75rem 0;border-top:1px solid #f0f0f2}
+.row:first-child{border:0}
+form.change,form.logout{margin:0}
+dialog{max-width:min(80vw,26rem);overflow-wrap:anywhere;border:1px solid #d4d4d8;border-radius:8px;padding:1.5rem}
+.review pre{white-space:pre-wrap;overflow-wrap:anywhere;font:1rem/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none;background:#fff;padding:1rem;direction:ltr;unicode-bidi:isolate;border:1px solid #e4e4e7;border-radius:4px}
+[role=alert]{color:#b91c1c}
+ol.activity{padding-left:1.25rem}
+@media(max-width:48rem){
+.wrap{padding-inline:1rem}
+.tabs{display:none}
+.menu{display:block;margin-left:auto}
+.menu summary{list-style:none;border:1px solid #d4d4d8;background:#fff;border-radius:1.5rem;padding:.75rem 1.5rem;font-weight:500;cursor:pointer}
+.menu summary::-webkit-details-marker{display:none}
+.menu{position:fixed;z-index:4;bottom:1rem;left:50%;transform:translateX(-50%)}
+.pop{position:absolute;bottom:3.5rem;left:50%;transform:translateX(-50%);width:15rem;display:flex;flex-direction:column;padding:.5rem;border:1px solid #d4d4d8;border-radius:8px;background:#fff}
+.pop a{display:block;padding:.75rem;border-radius:4px;text-decoration:none}
+.who{margin-left:0}
+.keygrid,.entry{display:block}
+.entry{padding:.75rem 1rem}
+.entry time,.entry .state{display:block;margin-top:.25rem}
+}
 `
 
 export const script = `
 const alert = document.querySelector('[role=alert]')
+const es = document.documentElement.lang === 'es'
 if (location.pathname === '/join') addEventListener('hashchange', () => location.reload())
-const fragment = location.hash.slice(1)
+const fragment = location.pathname === '/join' ? location.hash.slice(1) : ''
 if (fragment) history.replaceState(null, '', location.pathname)
+for (const el of document.querySelectorAll('time[datetime]')) {
+  const date = new Date(el.dateTime)
+  if (!Number.isNaN(date.getTime()))
+    el.textContent = date.toLocaleString(es ? 'es-AR' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' })
+}
+for (const button of document.querySelectorAll('[data-copy]')) button.addEventListener('click', async () => {
+  const target = document.getElementById(button.getAttribute('data-copy'))
+  if (!target) return
+  try {
+    await navigator.clipboard.writeText(target.textContent)
+    button.textContent = es ? 'Copiado' : 'Copied'
+  } catch {
+    getSelection().selectAllChildren(target)
+    button.textContent = es ? 'Copiá la selección' : 'Copy the selection'
+  }
+})
 const bytes = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
 const encode = b => btoa(String.fromCharCode(...new Uint8Array(b)))
   .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
@@ -120,12 +256,12 @@ async function draw() {
   if (!proof) throw Error()
   document.querySelector('#sign button').disabled = false
 }
-if (section) draw().catch(() => { alert.textContent = alert.dataset.error })
+if (section) draw().catch(() => { if (alert) alert.textContent = alert.dataset.error })
 for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubmit = async event => {
   const button = form.querySelector('button')
   event.preventDefault()
   button.disabled = true
-  alert.textContent = ''
+  if (alert) alert.textContent = ''
   try {
     if (!window.PublicKeyCredential) throw 'browser'
     const path = form.getAttribute('action')
@@ -167,16 +303,18 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
       anchor.href = link
       anchor.textContent = link
       document.querySelector('dialog').showModal()
+      button.disabled = false
       return
     }
     if (path === '/login' && location.pathname !== '/') return location.reload()
+    if (path === '/change') return location.reload()
     location.replace('/')
   } catch (error) {
     if (error === 401) return location.reload()
-    alert.textContent = alert.dataset[error === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
+    if (alert) alert.textContent = alert.dataset[error === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
     if (error.name === 'InvalidStateError') alert.textContent = document.documentElement.lang === 'es'
       ? 'Ya tenés una llave acá. Usá otro dispositivo.' : 'This device already has a passkey. Use another device.'
-    alert.scrollIntoView()
+    alert?.scrollIntoView()
     button.disabled = false
   }
 }
