@@ -138,11 +138,14 @@ export async function exercise(db: Database, advanceHour = () => {}) {
     }
     db.query("INSERT INTO credentials SELECT ?,person,alg,spki,counter,eligible FROM credentials WHERE id=?", second.id, id)
     for (const change of [project, { action: "invite", target: "Someone" }, { action: "add" },
-      { action: "remove", target: second.id }, { action: "approve", target: person, project: "demo" }]) {
+      { action: "remove", target: second.id },
+      { action: "save-signers", project: "demo", signers: [person], seen: [] }]) {
       const signed = await proof(change)
       check((await finish(change, { ...signed, signature: random() })).status === 400, "invalid proof")
       check((await finish(change, await assertion())).status === 400, "login used for change")
     }
+    check((await changeBegin({ action: "approve", target: person, project: "demo" })).status === 400, "old approve")
+    check((await changeBegin({ action: "revoke", target: person, project: "demo" })).status === 400, "old revoke")
     check(!db.query("SELECT * FROM approvers").length && !db.query("SELECT * FROM grants").length, "no grants")
     check(!(await call("/", undefined, signedIn)).text.includes(token), "hidden project token")
     const ref = { source: env.POIMO_URL, project: "demo", goal: "7", version: "1" }

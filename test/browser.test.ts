@@ -88,9 +88,12 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   await page.getByRole("link", { name: "demo" }).waitFor()
   assert(!(await page.content()).includes(token))
   await page.goto(origin + "/projects/demo")
-  await page.getByRole("button", { name: "Dar permiso para firmar" }).last().click()
-  await page.getByText("Quitar permiso para firmar").waitFor()
-  assert.equal(file.db.query("SELECT name FROM people JOIN approvers ON id=person WHERE project='demo'")[0]?.name, "Guest")
+  await page.getByRole("checkbox", { name: /Guest/ }).check()
+  const saved = page.waitForNavigation()
+  await page.getByRole("button", { name: "Guardar firmantes" }).click()
+  await saved
+  assert.equal(await page.getByRole("checkbox", { name: /Guest/ }).isChecked(), true)
+  assert.equal(file.db.query("SELECT name FROM people JOIN approvers ON id=person WHERE project='demo' AND name='Guest'")[0]?.name, "Guest")
 
   const delivered = new Set<string>()
   for (const width of [1280, 375]) {
@@ -142,7 +145,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   assert(!(await page.content()).includes(renewed))
   assert.equal(file.db.query("SELECT token FROM projects WHERE ref='demo'")[0]?.token, renewed)
   await page.goto(origin + "/projects/demo")
-  await page.getByRole("button", { name: "Quitar permiso para firmar" }).waitFor()
+  assert.equal(await page.getByRole("checkbox", { name: /Guest/ }).isChecked(), true)
   await member.goto(origin + "/plans/demo/8/1")
   await member.waitForSelector("#sign button:enabled")
   await member.goto(origin)

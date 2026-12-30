@@ -3,7 +3,10 @@ import { advance, attempt, credential, current, digest, enroll, event, issue, ow
 import { verifyAssertion, verifyRegistration, type Assertion, type Registration } from "./passkey.ts"
 
 type Site = { origin: string, rpId: string }
-type Change = { action: string, target: string, project: string, token: string }
+type Change = {
+  action: string, target: string, project: string, token: string,
+  signers?: unknown, seen?: unknown
+}
 type Confirmation = Assertion & { change: Change, challenge: string, userHandle?: string }
 type Redemption = Registration & { grant: string, kind: string, challenge: string, passkey?: unknown }
 
@@ -16,10 +19,46 @@ function validToken(token: unknown) {
   required(typeof token === "string" && token.trim() && !/[\r\n]/.test(token))
 }
 
+function ids(value: unknown) {
+  required(Array.isArray(value) && value.every(id => typeof id === "string" && id))
+  const list = [...new Set(value as string[])].sort()
+  required(list.length === (value as string[]).length)
+  return list
+}
+
+function peopleIds(db: Database) {
+  return db.query("SELECT id FROM people").map(row => String(row.id))
+}
+
+function currentSigners(db: Database, project: string) {
+  return db.query("SELECT person FROM approvers WHERE project=? ORDER BY person", project).map(row => String(row.person))
+}
+
+function same(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id, i) => id === b[i])
+}
+
+function checkSigners(db: Database, signers: string[]) {
+  const known = peopleIds(db)
+  if (signers.length > known.length) throw Error("too long")
+  for (const id of signers) required(known.includes(id))
+}
+
 function validate(db: Database, session: string, change: Change) {
   const user = required(current(db, session))
   const { action, target, project, token } = change
   if (action === "add") return user
+  if (action === "save-signers") {
+    required(user.owner)
+    required(typeof project === "string" && db.query("SELECT ref FROM projects WHERE ref=?", project)[0])
+    const signers = ids(change.signers)
+    const seen = ids(change.seen)
+    checkSigners(db, signers)
+    checkSigners(db, seen)
+    change.signers = signers
+    change.seen = seen
+    return user
+  }
   required(typeof target === "string" && target.trim() && target.length <= 1400)
   if (action === "remove") {
     required(db.query("SELECT id FROM credentials WHERE person=? AND id=?", user.id, target)[0])
@@ -34,15 +73,15 @@ function validate(db: Database, session: string, change: Change) {
     case "project":
       required(/^[a-zA-Z0-9_-]{1,100}$/.test(target) && !target.toLowerCase().startsWith("example"))
       validToken(token)
+      {
+        const signers = ids(change.signers ?? [])
+        checkSigners(db, signers)
+        change.signers = signers
+      }
       break
     case "replace-token":
       required(db.query("SELECT ref FROM projects WHERE ref=?", target)[0])
       validToken(token)
-      break
-    case "approve":
-    case "revoke":
-      required(db.query("SELECT ref FROM projects WHERE ref=?", project)[0])
-      required(db.query("SELECT id FROM people WHERE id=?", target)[0])
       break
     case "replace":
       required(db.query("SELECT id FROM people WHERE id=? AND owner=0", target)[0])
@@ -52,11 +91,41 @@ function validate(db: Database, session: string, change: Change) {
   return user
 }
 
+function changed(db: Database, project: string) {
+  return Response.json({ error: "changed", signers: currentSigners(db, project) }, { status: 409 })
+}
+
+function stale(db: Database, change: Change) {
+  if (change.action !== "save-signers") return
+  if (!same(currentSigners(db, change.project), change.seen as string[]))
+    return changed(db, change.project)
+}
+
+function signerLabel(db: Database, project: string, person: string) {
+  return project + " / " + db.query("SELECT name FROM people WHERE id=?", person)[0]!.name + " · " + person.slice(0, 10)
+}
+
+function writeSigners(db: Database, actor: string, project: string, wanted: string[]) {
+  const before = currentSigners(db, project)
+  for (const person of wanted) if (!before.includes(person)) {
+    db.query("INSERT INTO approvers VALUES (?,?)", project, person)
+    event(db, actor, "approve", signerLabel(db, project, person))
+  }
+  for (const person of before) if (!wanted.includes(person)) {
+    db.query("DELETE FROM approvers WHERE project=? AND person=?", project, person)
+    event(db, actor, "revoke", signerLabel(db, project, person))
+  }
+}
+
 // The server commits to every field, including the secret project token, without
 // putting the fields in the challenge table or returning them to the client.
 export async function changeAccess(db: Database, site: Site, session: string, body: Confirmation, begin: boolean) {
   const { change, challenge, userHandle } = body
   const user = validate(db, session, change)
+  const conflict = stale(db, change)
+  if (conflict) return conflict
+  if (change.action === "save-signers" && same(change.seen as string[], change.signers as string[]))
+    return Response.json({ unchanged: true })
   const purpose = "change:" + await digest(JSON.stringify([session, change]))
   if (begin) return Response.json({ challenge: issue(db, purpose, user.id), rpId: site.rpId,
     ids: db.query("SELECT id FROM credentials WHERE person=?", user.id).map(row => row.id) })
@@ -66,19 +135,26 @@ export async function changeAccess(db: Database, site: Site, session: string, bo
   const counter = await verifyAssertion(body, key, challenge, site)
   const grant = random()
   const hash = await digest(grant)
-  const link = db.atomic(() => {
+  const outcome = db.atomic(() => {
     required(validate(db, session, change).id === user.id)
+    if (change.action === "save-signers" && !same(currentSigners(db, change.project), change.seen as string[]))
+      return { changed: true as const }
     spend(db, challenge, purpose, user.id)
     advance(db, user.id, key, counter)
-    const subject = action === "approve" || action === "revoke"
-      ? project + " / " + db.query("SELECT name FROM people WHERE id=?", target)[0]!.name + " · " + target.slice(0, 10)
-      : action === "add" ? user.id : target
+    if (action === "save-signers") {
+      writeSigners(db, user.id, project, change.signers as string[])
+      return { changed: false as const }
+    }
+    if (action === "project") {
+      db.query("INSERT INTO projects VALUES (?,?)", target, token)
+      event(db, user.id, action, target)
+      writeSigners(db, user.id, target, change.signers as string[])
+      return { changed: false as const }
+    }
+    const subject = action === "add" ? user.id : target
     event(db, user.id, action, subject)
     switch (action) {
-      case "project": db.query("INSERT INTO projects VALUES (?,?)", target, token); break
       case "replace-token": db.query("UPDATE projects SET token=? WHERE ref=?", token, target); break
-      case "approve": db.query("INSERT INTO approvers VALUES (?,?)", project, target); break
-      case "revoke": db.query("DELETE FROM approvers WHERE project=? AND person=?", project, target); break
       case "remove": retire(db, user.id, target); break
       case "invite":
       case "replace":
@@ -88,11 +164,13 @@ export async function changeAccess(db: Database, site: Site, session: string, bo
         db.query("DELETE FROM grants WHERE expires<=? OR (person=? AND kind=?)", Date.now(), person, action)
         db.query("INSERT INTO grants VALUES (?,?,?,?,?,?)", hash, action, person, name,
           Date.now() + (action === "add" ? 120000 : 3600000), key.id)
-        return site.origin + "/join#" + grant
+        return { changed: false as const, link: site.origin + "/join#" + grant }
       }
     }
+    return { changed: false as const }
   })
-  return Response.json({ link })
+  if (outcome.changed) return changed(db, change.project)
+  return Response.json({ link: "link" in outcome ? outcome.link : undefined })
 }
 
 export async function redeem(db: Database, site: Site, session: string, body: Redemption,

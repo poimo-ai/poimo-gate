@@ -76,7 +76,7 @@ test("plan unavailable reasons stay closed and hide project existence", async t 
 
   const approver = await openPlan(db, env, ownerCookie, "/plans/demo/7/1")
   assert.equal(approver.status, 403)
-  assert.match(approver.text, /Make approver/)
+  assert.match(approver.text, /Who signs/)
   assert.equal(called, 0)
 
   db.query("INSERT INTO approvers VALUES ('demo',?)", ownerId)
@@ -159,14 +159,17 @@ test("owner reads each plan unavailable reason in Chrome", async t => {
   await page.goto(local + "/projects")
   await page.getByLabel("Project reference").fill("demo")
   await page.getByLabel("poimo token").fill(token)
+  await page.getByRole("checkbox", { name: /Owner/ }).uncheck()
   await page.getByRole("button", { name: "Add project" }).click()
   await page.getByRole("link", { name: "demo" }).waitFor()
-  assert.match(await show("/plans/demo/7/1"), /Make approver/)
+  assert.match(await show("/plans/demo/7/1"), /Who signs/)
   await page.screenshot({ path: "review-unavailable-approver.png" })
 
   await page.goto(local + "/projects/demo")
-  await page.getByRole("button", { name: "Make approver" }).last().click()
-  await page.getByText("Revoke approval rights").waitFor()
+  await page.getByRole("checkbox", { name: /Owner/ }).check()
+  const savedSigners = page.waitForNavigation()
+  await page.getByRole("button", { name: "Save signers" }).click()
+  await savedSigners
 
   settings.remote = async () => new Response(null, { status: 401 })
   const tokenText = await show("/plans/demo/7/1")
@@ -247,7 +250,7 @@ test("read and receipt failures keep the access reason and do not blame poimo", 
   db.query("DELETE FROM approvers WHERE project=? AND person=?", "demo", ownerId)
   const revoked = await openPlan(db, env, ownerCookie, readPath!)
   assert.equal(revoked.status, 403)
-  assert.match(revoked.text, /Make approver/)
+  assert.match(revoked.text, /Who signs/)
   assert(!/did not answer|cannot use poimo/.test(revoked.text))
 
   db.query("INSERT INTO approvers VALUES ('demo',?)", ownerId)

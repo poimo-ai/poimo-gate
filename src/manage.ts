@@ -21,8 +21,9 @@ function labels(es: boolean) {
     actions: {
       add: t("Add a passkey", "Agregar llave"), remove: t("Remove", "Eliminar"),
       invite: t("Create invitation", "Crear invitación"), replace: t("Replace all passkeys", "Reemplazar todas las llaves"),
-      project: t("Add project", "Agregar proyecto"), approve: t("Make approver", "Dar permiso para firmar"),
-      revoke: t("Revoke approval rights", "Quitar permiso para firmar"),
+      project: t("Add project", "Agregar proyecto"), approve: t("Added signer", "Firmante agregado"),
+      revoke: t("Removed signer", "Firmante quitado"),
+      "save-signers": t("Save signers", "Guardar firmantes"),
       "replace-token": t("Replace token", "Reemplazar token"),
       setup: t("Set up gate", "Configuración inicial"), "enroll-add": t("Added passkey", "Llave agregada"),
       "enroll-replace": t("Replaced keys", "Llaves reemplazadas"), "enroll-recover": t("Recovered account", "Cuenta recuperada"),
@@ -56,7 +57,22 @@ function dialog(es: boolean) {
       <button type="button" class="danger confirm-ok">${go}</button></div></dialog>
     <p role="alert" data-error="${es ? "No se pudo completar la operación. Revisá los datos y volvé a intentarlo." : "Couldn’t finish. Check your details and try again."}"
       data-browser="${es ? "Probá con otro navegador compatible con llaves de acceso." : "Try a different browser that supports passkeys."}"
-      data-limit="${es ? "Demasiados intentos. Esperá un minuto y volvé a intentarlo." : "Too many attempts. Wait one minute and try again."}"></p>`
+      data-limit="${es ? "Demasiados intentos. Esperá un minuto y volvé a intentarlo." : "Too many attempts. Wait one minute and try again."}"
+      data-changed="${es ? "Los firmantes cambiaron mientras esta página estaba abierta. Se muestra la lista actual. No se guardó nada." : "The signers changed while this page was open. The current list is shown. Nothing was saved."}"
+      data-long="${es ? "Esta lista de firmantes es demasiado larga. No se guardó nada." : "This signer list is too long. Nothing was saved."}"></p>`
+}
+
+function signerList(people: Record<string, string | number>[], checked: Set<string>) {
+  return people.map(person => {
+    const id = String(person.id)
+    const label = escapeHtml(String(person.name)) + " · " + escapeHtml(id.slice(0, 10))
+    return `<label class="signer" data-person="${escapeHtml(id)}" data-label="${escapeHtml(String(person.name) + " · " + id.slice(0, 10))}">
+      <input type="checkbox" name="signer" value="${escapeHtml(id)}"${checked.has(id) ? " checked" : ""}> ${label}</label>`
+  }).join("")
+}
+
+function seenFields(ids: string[]) {
+  return ids.map(id => `<input type="hidden" name="seen" value="${escapeHtml(id)}">`).join("")
 }
 
 function display(people: Record<string, string | number>[], id: string) {
@@ -138,12 +154,15 @@ export function projectsPage(request: Request, home: Home) {
   const { es } = language(request)
   const { t, actions } = labels(es)
   const projects = home.db.query("SELECT ref FROM projects ORDER BY ref")
+  const people = home.db.query("SELECT id,name,owner FROM people ORDER BY owner DESC, name, id")
+  const owner = new Set(people.filter(person => person.owner).map(person => String(person.id)))
   const list = projects.length ? `<div class="panel stack">${projects.map(({ ref }) =>
     `<p class="row"><a href="/projects/${escapeHtml(String(ref))}">${escapeHtml(String(ref))}</a></p>`).join("")}</div>`
     : `<div class="panel empty"><p>${t("No projects yet.", "Todavía no hay proyectos.")}</p></div>`
   const body = `<h1>${t("Projects", "Proyectos")}</h1>${list}
     ${form("project", actions.project!, `<label>${t("Project reference", "Referencia del proyecto")}<input name="target" required></label>
-      <label>poimo token<input name="token" type="password" autocomplete="off" required></label>`, true)}
+      <label>poimo token<input name="token" type="password" autocomplete="off" required></label>
+      <h2>${t("Who signs", "Quién firma")}</h2><div class="panel signers">${signerList(people, owner)}</div>`, true)}
     ${dialog(es)}`
   return shell(request, home.user, t("Projects", "Proyectos"), body)
 }
@@ -154,17 +173,19 @@ export function projectPage(request: Request, home: Home, ref: string) {
   if (!home.db.query("SELECT ref FROM projects WHERE ref=?", ref)[0])
     return shell(request, home.user, t("Page not found", "Página no encontrada"),
       `<h1>${t("Page not found", "Página no encontrada")}</h1>`, 404)
-  const people = home.db.query("SELECT id,name,owner FROM people")
-  const approvers = home.db.query("SELECT * FROM approvers WHERE project=?", ref)
+  const people = home.db.query("SELECT id,name,owner FROM people ORDER BY owner DESC, name, id")
+  const current = home.db.query("SELECT person FROM approvers WHERE project=? ORDER BY person", ref).map(row => String(row.person))
   const project = escapeHtml(ref)
-  const signers = people.map(person => {
-    const approved = approvers.some(a => a.person === person.id)
-    return `<div class="row"><p>${display(people, String(person.id))}</p>
-      ${form(approved ? "revoke" : "approve", actions[approved ? "revoke" : "approve"]!,
-        target(String(person.id)) + `<input type="hidden" name="project" value="${project}">`)}</div>`
-  }).join("")
+  const empty = current.length ? "" : `<p class="quiet">${t("Nobody can sign this project's plans.", "Nadie puede firmar los planes de este proyecto.")}</p>`
   const body = `<h1>${project}</h1>
-    <h2>${t("Who may sign", "Quién puede firmar")}</h2><div class="panel">${signers}</div>
+    <h2 id="signers">${t("Who signs", "Quién firma")}</h2>${empty}
+    <form class="change" method="post" action="/change">
+      <input type="hidden" name="action" value="save-signers">
+      <input type="hidden" name="project" value="${project}">
+      ${seenFields(current)}
+      <div class="panel signers">${signerList(people, new Set(current))}</div>
+      <button class="primary">${actions["save-signers"]}</button>
+    </form>
     <h2>${t("Token", "Token")}</h2>
     ${form("replace-token", actions["replace-token"]!, target(ref) +
       `<label>${t("New token", "Nuevo token")}<input name="token" type="password" autocomplete="off" required></label>`,

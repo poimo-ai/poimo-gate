@@ -172,6 +172,12 @@ main.wrap{padding-top:2.5rem;padding-bottom:6rem}
 main.auth{max-width:29rem}
 label{display:block;font-weight:500;color:#3f3f46;margin:0 0 1rem}
 input{display:block;width:100%;margin-top:.25rem;padding:.5rem .75rem;font:inherit;border:1px solid #d4d4d8;border-radius:6px;background:#fff}
+input[type=checkbox]{width:auto;margin:0;flex:none;padding:0}
+label.signer{display:flex;align-items:center;gap:.75rem;margin:0;padding:1rem 1.25rem;border-top:1px solid #f0f0f2;font-weight:400;color:#18181b}
+label.signer:first-child{border:0}
+form.change h2{margin-top:1rem}
+form.change .signers,h2+.quiet{margin:0 0 1rem}
+.quiet+form.change{margin-top:0}
 button{font:inherit;font-weight:500;border-radius:6px;padding:.375rem .75rem;border:1px solid #d4d4d8;background:#fff;color:#18181b;cursor:pointer}
 button:hover,a.quiet:hover{background:#f4f4f5}
 button.primary{background:#18181b;color:#fff;border:0;min-height:2.75rem;padding:0 1.25rem;font-size:1rem}
@@ -303,8 +309,61 @@ async function post(form, step, data) {
   const r = await fetch(form.getAttribute("action") + '/' + step, {
     method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)
   })
-  if (!r.ok) throw r.status
-  return r.json()
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw { status: r.status, body }
+  return body
+}
+function changeFields(form) {
+  const fields = Object.fromEntries(new FormData(form))
+  if (form.querySelector('[name=signer]')) {
+    fields.signers = [...form.querySelectorAll('[name=signer]:checked')].map(box => box.value)
+    fields.seen = [...form.querySelectorAll('[name=seen]')].map(box => box.value)
+    delete fields.signer
+  }
+  return fields
+}
+function lostSigners(form) {
+  const wanted = new Set([...form.querySelectorAll('[name=signer]:checked')].map(box => box.value))
+  return [...form.querySelectorAll('[name=seen]')].map(box => box.value).filter(id => !wanted.has(id)).map(id => {
+    const row = form.querySelector('[data-person="' + CSS.escape(id) + '"]')
+    return row?.dataset.label || id
+  })
+}
+function showSigners(form, signers) {
+  const wanted = new Set(signers || [])
+  for (const box of form.querySelectorAll('[name=signer]')) box.checked = wanted.has(box.value)
+  for (const hidden of [...form.querySelectorAll('[name=seen]')]) hidden.remove()
+  for (const id of wanted) {
+    const input = document.createElement('input')
+    input.type = 'hidden'
+    input.name = 'seen'
+    input.value = id
+    form.append(input)
+  }
+}
+function askLost(names) {
+  const box = document.querySelector('dialog.confirm')
+  if (!box || !names.length) return Promise.resolve(true)
+  const who = box.querySelector('.confirm-who')
+  who.replaceChildren()
+  for (const name of names) {
+    const item = document.createElement('li')
+    item.append(document.createTextNode(name))
+    who.append(item)
+  }
+  box.querySelector('.confirm-what').textContent = es
+    ? 'Ya no van a poder firmar los planes de este proyecto ni abrir sus recibos anteriores.'
+    : "They can no longer sign this project's plans or open its earlier receipts."
+  box.showModal()
+  return new Promise(resolve => {
+    const finish = value => {
+      box.close()
+      resolve(value)
+    }
+    box.querySelector('.confirm-ok').onclick = () => finish(true)
+    box.querySelector('.confirm-cancel').onclick = () => finish(false)
+    box.oncancel = event => { event.preventDefault(); finish(false) }
+  })
 }
 
 const section = document.querySelector('section[data-count]')
@@ -531,16 +590,19 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
   const button = form.querySelector('button')
   event.preventDefault()
   if (form.classList.contains('risk') && !await askConfirm(form)) return
+  const path = form.getAttribute('action')
+  const fields = path === '/change' ? changeFields(form) : Object.fromEntries(new FormData(form))
+  if (fields.action === 'save-signers' && !await askLost(lostSigners(form))) return
   button.disabled = true
   if (alert) alert.textContent = ''
   try {
     if (!window.PublicKeyCredential) throw 'browser'
-    const path = form.getAttribute('action')
     const setup = path === '/setup' || path === '/join'
-    const fields = Object.fromEntries(new FormData(form))
     if (path === '/join' && !fields.kind) fields.grant = fragment
     const payload = path === '/sign' ? {snapshot: section.dataset.id, proof} : path === '/change' ? {change: fields} : fields
-    const {challenge, person, rpId, name: invited, ids, exclude, warning, kind} = await post(form, 'begin', payload)
+    const begun = await post(form, 'begin', payload)
+    if (begun.unchanged) return location.reload()
+    const {challenge, person, rpId, name: invited, ids, exclude, warning, kind} = begun
     if (warning) document.querySelector('#warning').textContent = warning
     fitBar()
     if (path === '/join' && (kind === 'replace' || fields.kind === 'recover') && retire?.hidden) {
@@ -572,7 +634,8 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
       result.signature = encode(r.signature)
       result.userHandle = r.userHandle && encode(r.userHandle)
     }
-    const {link, receipt} = await post(form, 'finish', path === '/setup' ? result : {...payload, ...result})
+    const finished = await post(form, 'finish', path === '/setup' ? result : {...payload, ...result})
+    const {link, receipt} = finished
     if (receipt) return location.replace(receipt)
     if (link) {
       const hint = document.querySelector('dialog.link p')
@@ -588,13 +651,19 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     if (path === '/change') return location.reload()
     location.replace('/')
   } catch (error) {
-    if (error === 401) return location.reload()
-    if (alert) alert.textContent = alert.dataset[error === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
+    const status = error && error.status
+    if (status === 401) return location.reload()
+    if (status === 409 && error.body?.error === 'changed') {
+      if (form.querySelector('[name=signer]')) showSigners(form, error.body.signers)
+      if (alert) alert.textContent = alert.dataset.changed
+    } else if (error.body?.error === 'too-long' || status === 413) {
+      if (alert) alert.textContent = alert.dataset.long
+    } else if (alert) alert.textContent = alert.dataset[status === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
     if (error.name === 'InvalidStateError') alert.textContent = document.documentElement.lang === 'es'
       ? 'Ya tenés una llave acá. Usá otro dispositivo.' : 'This device already has a passkey. Use another device.'
     fitBar()
     alert?.scrollIntoView({ block: "center" })
-    button.disabled = path === '/sign' && !proof
+    button.disabled = form.getAttribute('action') === '/sign' && !proof
   }
 }
 `

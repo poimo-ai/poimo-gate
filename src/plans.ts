@@ -109,8 +109,8 @@ const reasonText: ReasonText = {
       "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
   },
   approver: {
-    owner: ["You are not an approver for this project. Open the project's page and choose Make approver.",
-      "No tenés permiso para firmar este proyecto. Abrí la página del proyecto y elegí Dar permiso para firmar."],
+    owner: ["You are not a signer for this project. Open the project's Who signs list.",
+      "No figurás en Quién firma de este proyecto. Abrí esa lista en la página del proyecto."],
     other: ["You cannot open this plan here. Ask the gate's owner for access.",
       "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
   },
@@ -140,9 +140,11 @@ const reasonText: ReasonText = {
   },
 }
 
-function unavailable(req: Request, user: Viewer, reason: Reason, owner: boolean, es: boolean) {
+function unavailable(req: Request, user: Viewer, reason: Reason, owner: boolean, es: boolean, project?: string) {
   const pair = reasonText[reason][owner ? "owner" : "other"]
-  return html(req, user, es ? "Plan no disponible" : "Plan unavailable", `<p>${pair[es ? 1 : 0]}</p>`, 403)
+  const list = reason === "approver" && owner && project
+    ? `<p><a href="/projects/${escapeHtml(project)}#signers">${es ? "Quién firma" : "Who signs"}</a></p>` : ""
+  return html(req, user, es ? "Plan no disponible" : "Plan unavailable", `<p>${pair[es ? 1 : 0]}</p>${list}`, 403)
 }
 
 function reasonOf(error: unknown): Reason {
@@ -182,7 +184,7 @@ function held(ctx: Context, req: Request, id: string, es: boolean) {
   if (!user || !snap || user.id !== snap.person) return unavailable(req, user ?? { name: "", owner: 0 }, "access", owner, es)
   const ref: Expected = JSON.parse(snap.ref)
   const reason = closedAccess(ctx, ref)
-  if (reason) return unavailable(req, user, reason, owner, es)
+  if (reason) return unavailable(req, user, reason, owner, es, ref.project)
   return { snap, ref }
 }
 
@@ -205,7 +207,7 @@ export async function planPage(ctx: Context, req: Request, path: string) {
         if (!exactSource(env.POIMO_URL)) return unavailable(req, user, "address", owner, es)
         if (!db.query("SELECT 1 FROM projects WHERE ref=?", project)[0])
           return unavailable(req, user, owner ? "project" : "access", owner, es)
-        if (!allowed) return unavailable(req, user, "approver", true, es)
+        if (!allowed) return unavailable(req, user, "approver", true, es, project)
       }
       try {
         return await openPlan(ctx, { source: project === "example" ? "https://example.invalid" : env.POIMO_URL!,
