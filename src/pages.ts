@@ -8,6 +8,9 @@ const english = {
   code: "Set GATE_SETUP_CODE to a random code of at least 24 characters.",
   shortCode: "GATE_SETUP_CODE is set but too short. Use at least 24 characters.",
   setup: "Set up your gate", name: "Your name", secret: "Setup code",
+  passkey: "Passkey name (optional)",
+  retire: "Your earlier passkeys will stop working when you create the new one.",
+  confirm: "Continue", cancel: "Cancel",
   create: "Create a passkey", login: "Sign in with a passkey", logout: "Sign out",
   public: "Public key", id: "Key ID", hello: "Signed in as",
   error: "Couldn’t finish. Check your details and try again.",
@@ -25,6 +28,9 @@ const spanish: typeof english = {
   code: "Configurá GATE_SETUP_CODE con un código aleatorio de al menos 24 caracteres.",
   shortCode: "GATE_SETUP_CODE ya está configurado, pero es demasiado corto. Usá al menos 24 caracteres.",
   setup: "Configurá tu puerta", name: "Tu nombre", secret: "Código de configuración",
+  passkey: "Nombre de la llave (opcional)",
+  retire: "Tus llaves anteriores van a dejar de funcionar cuando crees la nueva.",
+  confirm: "Continuar", cancel: "Cancelar",
   create: "Crear una llave de acceso", login: "Entrar con una llave de acceso", logout: "Cerrar sesión",
   public: "Clave pública", id: "ID de clave", hello: "Sesión iniciada como",
   error: "No se pudo completar la operación. Revisá los datos y volvé a intentarlo.",
@@ -131,10 +137,15 @@ export function page(request: Request, view: View, status = 200) {
         <input type="hidden" name="kind" value="recover">` : ""}
       ${view === "setup" ? `<label>${t.name}<input name="person" maxlength="80" autocomplete="name" required></label>
         <label>${t.secret}<input name="code" type="password" autocomplete="off" required></label>` : ""}
+      ${setup ? `<label>${t.passkey}<input name="passkey" maxlength="80" autocomplete="off"></label>` : ""}
+      ${view === "recover" ? `<p class="risk" data-retire>${t.retire}</p>` : view === "join" ? `<p class="risk" data-retire hidden>${t.retire}</p>` : ""}
       <button class="primary">${setup ? t.create : t.login}</button>
       ${feedback}${view === "login" ? `<p><a href="/recover">${t.recover}</a></p>` : ""}
       </form>
-      <dialog><p data-backup="${t.backup}">${t.link}</p><output><a></a></output></dialog>`
+      <dialog class="link"><p data-backup="${t.backup}">${t.link}</p><output><a></a></output></dialog>
+      ${view === "join" || view === "recover" ? `<dialog class="confirm"><ul class="confirm-who"></ul><p class="confirm-what"></p>
+        <div class="confirm-actions"><button type="button" class="confirm-cancel">${t.cancel}</button>
+        <button type="button" class="danger confirm-ok">${t.confirm}</button></div></dialog>` : ""}`
   }
   return frame(request, { title: "poimo gate", body, status, main: "auth" })
 }
@@ -165,6 +176,13 @@ button{font:inherit;font-weight:500;border-radius:6px;padding:.375rem .75rem;bor
 button:hover,a.quiet:hover{background:#f4f4f5}
 button.primary{background:#18181b;color:#fff;border:0;min-height:2.75rem;padding:0 1.25rem;font-size:1rem}
 button.primary:hover{background:#3f3f46}
+button.danger{color:#b91c1c;border-color:#b91c1c}
+button.danger:hover{background:#fef2f2}
+.risk{margin-top:1rem;color:#b91c1c}
+.confirm-who{margin:.5rem 0 0;padding-left:1.25rem}
+.confirm-actions{display:flex;gap:.75rem;justify-content:flex-end;margin-top:1rem;flex-wrap:wrap}
+.passkey{min-width:0}
+.passkey .meta{display:block}
 button:disabled{opacity:.5;cursor:not-allowed}
 :focus-visible{outline:2px solid #18181b;outline-offset:2px}
 .entry:focus-visible{outline-offset:-2px}
@@ -253,6 +271,14 @@ const es = document.documentElement.lang === 'es'
 if (location.pathname === '/join') addEventListener('hashchange', () => location.reload())
 const fragment = location.pathname === '/join' ? location.hash.slice(1) : ''
 if (fragment) history.replaceState(null, '', location.pathname)
+const retire = document.querySelector('[data-retire]')
+if (fragment && retire) {
+  fetch('/join/peek', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ grant: fragment })
+  }).then(peek => peek.ok ? peek.json() : null).then(info => {
+    if (info?.kind === 'replace') retire.hidden = false
+  }).catch(() => {})
+}
 for (const el of document.querySelectorAll('time[datetime]')) {
   const date = new Date(el.dateTime)
   if (!Number.isNaN(date.getTime()))
@@ -463,9 +489,48 @@ if (section) {
   fitBar()
   draw().catch(() => { if (alert) alert.textContent = alert.dataset.error; fitBar() })
 }
+function askConfirm(form) {
+  const box = document.querySelector('dialog.confirm')
+  if (!box || !form.classList.contains('risk')) return Promise.resolve(true)
+  const who = box.querySelector('.confirm-who')
+  who.replaceChildren()
+  for (const name of JSON.parse(form.dataset.who || '[]')) {
+    const item = document.createElement('li')
+    item.append(document.createTextNode(name))
+    who.append(item)
+  }
+  box.querySelector('.confirm-what').textContent = form.dataset.what || ''
+  box.showModal()
+  return new Promise(resolve => {
+    const finish = value => {
+      box.close()
+      resolve(value)
+    }
+    box.querySelector('.confirm-ok').onclick = () => finish(true)
+    box.querySelector('.confirm-cancel').onclick = () => finish(false)
+    box.oncancel = event => { event.preventDefault(); finish(false) }
+  })
+}
+function waitContinue() {
+  const box = document.querySelector('dialog.confirm')
+  if (!box) return Promise.resolve(true)
+  box.querySelector('.confirm-who').replaceChildren()
+  box.querySelector('.confirm-what').textContent = retire?.textContent || ''
+  box.showModal()
+  return new Promise(resolve => {
+    const finish = value => {
+      box.close()
+      resolve(value)
+    }
+    box.querySelector('.confirm-ok').onclick = () => finish(true)
+    box.querySelector('.confirm-cancel').onclick = () => finish(false)
+    box.oncancel = event => { event.preventDefault(); finish(false) }
+  })
+}
 for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubmit = async event => {
   const button = form.querySelector('button')
   event.preventDefault()
+  if (form.classList.contains('risk') && !await askConfirm(form)) return
   button.disabled = true
   if (alert) alert.textContent = ''
   try {
@@ -475,9 +540,15 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     const fields = Object.fromEntries(new FormData(form))
     if (path === '/join' && !fields.kind) fields.grant = fragment
     const payload = path === '/sign' ? {snapshot: section.dataset.id, proof} : path === '/change' ? {change: fields} : fields
-    const {challenge, person, rpId, name: invited, ids, exclude, warning} = await post(form, 'begin', payload)
+    const {challenge, person, rpId, name: invited, ids, exclude, warning, kind} = await post(form, 'begin', payload)
     if (warning) document.querySelector('#warning').textContent = warning
     fitBar()
+    if (path === '/join' && (kind === 'replace' || fields.kind === 'recover') && retire?.hidden) {
+      retire.hidden = false
+      button.disabled = false
+      if (!await waitContinue()) return
+      button.disabled = true
+    }
     const name = invited || form.elements.person?.value
     const common = { challenge: bytes(challenge), timeout: 110000 }
     const key = setup ? await navigator.credentials.create({publicKey: {
@@ -489,7 +560,7 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     }}) : await navigator.credentials.get({publicKey: {...common, rpId, userVerification:'required',
       allowCredentials: ids?.map(id => ({type:'public-key', id:bytes(id)}))}})
     const r = key.response
-    const result = {challenge, person, name, id:key.id, clientDataJSON:encode(r.clientDataJSON)}
+    const result = {challenge, person, name, passkey: fields.passkey || '', id:key.id, clientDataJSON:encode(r.clientDataJSON)}
     if (setup) {
       const pub = r.getPublicKey?.()
       if (!pub || !r.getAuthenticatorData || !r.getPublicKeyAlgorithm) throw 'browser'
@@ -504,12 +575,12 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     const {link, receipt} = await post(form, 'finish', path === '/setup' ? result : {...payload, ...result})
     if (receipt) return location.replace(receipt)
     if (link) {
-      const hint = document.querySelector('dialog p')
+      const hint = document.querySelector('dialog.link p')
       if (fields.action === 'add') hint.textContent = hint.dataset.backup
       const anchor = document.querySelector('output a')
       anchor.href = link
       anchor.textContent = link
-      document.querySelector('dialog').showModal()
+      document.querySelector('dialog.link').showModal()
       button.disabled = false
       return
     }

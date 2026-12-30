@@ -269,11 +269,11 @@ export async function exercise(db: Database, advanceHour = () => {}) {
       "only that token changed")
     const last = db.query("SELECT * FROM events ORDER BY id DESC LIMIT 1")[0]
     check(last?.action === "replace-token" && last.target === "demo", "replacement recorded")
-    check((await call("/projects/demo", undefined, signedIn)).text.includes("<button>Replace token</button>"), "replace form")
+    check((await call("/projects/demo", undefined, signedIn)).text.includes(">Replace token</button>"), "replace form")
     const spanish = await handle(new Request(origin + "/projects/demo", { headers: { cookie: signedIn, "accept-language": "es" } }), db, env)
     const translated = await spanish.text()
     output.push(translated)
-    check(translated.includes("<button>Reemplazar token</button>") && translated.includes("Nuevo token"), "Spanish form")
+    check(translated.includes(">Reemplazar token</button>") && translated.includes("Nuevo token"), "Spanish form")
 
     sent.length = 0
     check((await open()).status === 303, "new token opens the plan")

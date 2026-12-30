@@ -28,6 +28,7 @@ export function initialize(db: Database) {
     "events (id INTEGER PRIMARY KEY, timestamp TEXT, actor TEXT, action TEXT, target TEXT)",
     "retired (id TEXT PRIMARY KEY)",
     "attempts (singleton INTEGER PRIMARY KEY, until_ms INTEGER, total INTEGER)",
+    "credential_meta (id TEXT PRIMARY KEY, name TEXT, added TEXT)",
   ]) db.query("CREATE TABLE IF NOT EXISTS " + table)
   if (!db.query("PRAGMA table_info(grants)").some(row => row.name === "issuer")) {
     db.query("ALTER TABLE grants ADD COLUMN issuer TEXT")
@@ -110,10 +111,30 @@ export function retire(db: Database, person: string, id: string) {
   db.query("DELETE FROM grants WHERE issuer=? OR (person=? AND kind='add')", id, person)
 }
 
-export function enroll(db: Database, person: string, key: Passkey) {
+export function passkeyLabel(value: unknown) {
+  if (value == null || value === "") return ""
+  if (typeof value !== "string") throw Error("invalid passkey name")
+  const name = value.trim()
+  if (name.length > 80) throw Error("invalid passkey name")
+  return name
+}
+
+export function enroll(db: Database, person: string, key: Passkey, label: unknown = "") {
   if (db.query("SELECT id FROM retired WHERE id=?", key.id).length) throw Error("retired credential")
+  const name = passkeyLabel(label)
   db.query("INSERT INTO credentials VALUES (?,?,?,?,?,?)",
     key.id, person, key.alg, encode(key.publicKey), key.counter, Number(key.backupEligible))
+  db.query("INSERT INTO credential_meta VALUES (?,?,?)", key.id, name, new Date().toISOString())
+}
+
+export function passkeyAdded(db: Database, person: string, id: string) {
+  const meta = db.query("SELECT name, added FROM credential_meta WHERE id=?", id)[0]
+  const name = meta?.name ? String(meta.name) : ""
+  if (meta?.added) return { name, added: String(meta.added) }
+  const logged = db.query(`SELECT timestamp FROM events WHERE actor=? AND target=?
+    AND action IN ('setup','enroll-add','enroll-invite','enroll-replace','enroll-recover')
+    ORDER BY id LIMIT 1`, person, id)[0]
+  return { name, added: logged ? String(logged.timestamp) : "" }
 }
 
 export function signIn(db: Database, session: string, person: string, id: string) {

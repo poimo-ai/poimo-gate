@@ -2,7 +2,7 @@ import { read } from "./format.ts"
 import { canReadRef } from "./plans.ts"
 import { escapeHtml, frame, language, planTitle, shortVersion, when, type Viewer } from "./pages.ts"
 import { originals } from "./source.ts"
-import type { current, Database } from "./store.ts"
+import { passkeyAdded, type current, type Database } from "./store.ts"
 import type { Expected } from "./verify.ts"
 
 export type Home = {
@@ -31,10 +31,12 @@ function labels(es: boolean) {
   }
 }
 
-function form(action: string, label: string, inputs = "", primary = false) {
-  return `<form class="change" method="post" action="/change">
+function form(action: string, label: string, inputs = "", primary = false, risk?: { who: string[], what: string }) {
+  const danger = risk ? ` class="change risk" data-who="${escapeHtml(JSON.stringify(risk.who))}" data-what="${escapeHtml(risk.what)}"`
+    : ` class="change"`
+  return `<form${danger} method="post" action="/change">
     <input type="hidden" name="action" value="${action}">${inputs}
-    <button${primary ? ' class="primary"' : ""}>${label}</button></form>`
+    <button${primary ? ' class="primary"' : risk ? ' class="danger"' : ""}>${label}</button></form>`
 }
 
 function target(id: string) {
@@ -46,7 +48,12 @@ function dialog(es: boolean) {
     : "Open this link on your backup device within two minutes. Keep it private."
   const link = es ? "Compartí este enlace de un solo uso en privado. Vence en una hora. Recargá para volver."
     : "Share this one-use link privately. It expires in one hour. Reload to return."
-  return `<dialog><p data-backup="${backup}">${link}</p><output><a></a></output></dialog>
+  const go = es ? "Continuar" : "Continue"
+  const cancel = es ? "Cancelar" : "Cancel"
+  return `<dialog class="link"><p data-backup="${backup}">${link}</p><output><a></a></output></dialog>
+    <dialog class="confirm"><ul class="confirm-who"></ul><p class="confirm-what"></p>
+      <div class="confirm-actions"><button type="button" class="confirm-cancel">${cancel}</button>
+      <button type="button" class="danger confirm-ok">${go}</button></div></dialog>
     <p role="alert" data-error="${es ? "No se pudo completar la operación. Revisá los datos y volvé a intentarlo." : "Couldn’t finish. Check your details and try again."}"
       data-browser="${es ? "Probá con otro navegador compatible con llaves de acceso." : "Try a different browser that supports passkeys."}"
       data-limit="${es ? "Demasiados intentos. Esperá un minuto y volvé a intentarlo." : "Too many attempts. Wait one minute and try again."}"></p>`
@@ -160,7 +167,10 @@ export function projectPage(request: Request, home: Home, ref: string) {
     <h2>${t("Who may sign", "Quién puede firmar")}</h2><div class="panel">${signers}</div>
     <h2>${t("Token", "Token")}</h2>
     ${form("replace-token", actions["replace-token"]!, target(ref) +
-      `<label>${t("New token", "Nuevo token")}<input name="token" type="password" autocomplete="off" required></label>`)}
+      `<label>${t("New token", "Nuevo token")}<input name="token" type="password" autocomplete="off" required></label>`,
+      false, { who: [ref], what: t(
+        "The old token stops being used at once, including for receipts still waiting to be sent.",
+        "El token anterior deja de usarse al instante, también para los recibos que todavía esperan envío.") })}
     ${dialog(es)}`
   return shell(request, home.user, ref, body)
 }
@@ -172,7 +182,11 @@ export function peoplePage(request: Request, home: Home) {
   const body = `<h1>${t("People", "Personas")}</h1>
     ${form("invite", actions.invite!, `<label>${t("Invitee name", "Nombre del invitado")}<input name="target" maxlength="80" required></label>`, true)}
     <div class="panel">${people.map(p => `<div class="row"><p>${display(people, String(p.id))}</p>
-      ${p.owner ? "" : form("replace", actions.replace!, target(String(p.id)))}</div>`).join("")}</div>
+      ${p.owner ? "" : form("replace", actions.replace!, target(String(p.id)), false, {
+        who: [String(p.name)],
+        what: t("Nothing changes until this person opens the link and creates the new passkey. Then all of their earlier passkeys stop working.",
+          "Nada cambia hasta que esta persona abra el enlace y cree la llave nueva. Entonces dejan de funcionar todas sus llaves anteriores."),
+      })}</div>`).join("")}</div>
     ${dialog(es)}`
   return shell(request, home.user, t("People", "Personas"), body)
 }
@@ -183,9 +197,24 @@ export function accountPage(request: Request, home: Home) {
   const keys = home.db.query("SELECT id FROM credentials WHERE person=? ORDER BY rowid", home.user.id)
   const body = `<h1>${t("Your account", "Tu cuenta")}</h1>
     <h2>${t("Your passkeys", "Tus llaves")}</h2>
-    <div class="panel">${keys.map(({ id }) => `<div class="row"><p><code>${escapeHtml(String(id))}</code>
-      ${id === home.user.credential ? t("(current)", "(actual)") : ""}</p>
-      ${keys.length > 1 ? form("remove", actions.remove!, target(String(id))) : ""}</div>`).join("")}</div>
+    <div class="panel">${keys.map(({ id }) => {
+      const key = String(id)
+      const info = passkeyAdded(home.db, home.user.id, key)
+      const current = key === home.user.credential
+      const short = key.slice(0, 10)
+      const title = info.name ? escapeHtml(info.name) : escapeHtml(short)
+      const date = info.added ? when(info.added) : t("Date unknown", "Fecha desconocida")
+      const what = t("This passkey stops working, its sessions end, and the links it created are cancelled.",
+        "Esta llave deja de funcionar, se cierran sus sesiones y se cancelan los enlaces que creó.")
+        + (current ? t(" This is the passkey you are using now, so you will be signed out.",
+          " Es la llave que estás usando ahora, así que se va a cerrar tu sesión.") : "")
+      return `<div class="row"><div class="passkey"><p>${title}${info.name ? ` · <code>${escapeHtml(short)}</code>` : ""}
+        ${current ? t("(current)", "(actual)") : ""}</p>
+        <p class="meta">${date}</p></div>
+      ${keys.length > 1 ? form("remove", actions.remove!, target(key), false, {
+        who: [info.name || short, home.user.name], what,
+      }) : ""}</div>`
+    }).join("")}</div>
     ${form("add", actions.add!, "", true)}
     <form class="logout" action="/logout" method="post"><button>${words.logout}</button></form>
     ${dialog(es)}`
