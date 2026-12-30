@@ -80,7 +80,7 @@ export async function exercise(db: Database, advanceHour = () => {}) {
     const index = enrolled.findIndex(r => r.status === 200)
     const { person, id } = registrations[index]!
     const cookie = enrolled[index]!.cookie
-    check(["HttpOnly", "SameSite=Strict", "Secure"].every(s => cookie.includes(s)), "cookie flags")
+    check(["HttpOnly", "SameSite=Lax", "Secure"].every(s => cookie.includes(s)), "cookie flags")
     env.GATE_SETUP_CODE = code.slice(0, 23)
     check(!(await call("/")).text.includes("GATE_SETUP_CODE"), "setup hidden on login")
     const home = await call("/", undefined, cookie)

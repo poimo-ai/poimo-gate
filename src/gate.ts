@@ -34,7 +34,7 @@ async function input(request: Request): Promise<Input> {
 
 const deny = (status = 403) => new Response(null, { status })
 const cookie = (token: string, seconds: number) =>
-  ({ "Set-Cookie": `__Host-gate=${token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}` })
+  ({ "Set-Cookie": `__Host-gate=${token}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=${seconds}` })
 
 async function route(request: Request, db: Database, env: Settings) {
   const path = new URL(request.url).pathname

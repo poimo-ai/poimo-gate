@@ -16,7 +16,7 @@
     "typescript": "5.9.3",
     "workerd": "1.20261225.1"
   },
-  "version": "0.2.0",
+  "version": "0.2.1",
   "cloudflare": {
     "bindings": {
       "GATE_SETUP_CODE": {

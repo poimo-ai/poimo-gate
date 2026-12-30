@@ -6,7 +6,7 @@ The gate initiates both HTTPS calls with an eight-second timeout, no redirects, 
 
 GET `{source}/gate/v1/projects/{project}/goals/{goal}/plans/{version}`
 
-Return HTTP 200 with a JSON object.
+Return HTTP 200 with a JSON object. A refused or unknown token, including an unknown project, answers 401. A missing goal or version answers 404.
 
 | Member | Value |
 | --- | --- |
