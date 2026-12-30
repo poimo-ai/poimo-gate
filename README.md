@@ -11,14 +11,14 @@ Choose the permanent hostname **before anyone enrolls**. Passkeys belong to that
 Export a random `GATE_SETUP_CODE` from a password manager (at least 24 characters). Optionally export `POIMO_URL` for a connected gate. With Docker running, use
 
 ```sh
-docker run --detach --name poimo-gate --restart unless-stopped --publish 127.0.0.1:80:8787 --volume poimo-gate-data:/data --env GATE_ORIGIN=http://localhost --env GATE_SETUP_CODE --env GATE_RECOVERY_CODE --env POIMO_URL ghcr.io/poimo-ai/poimo-gate:0.2.1
+docker run --detach --name poimo-gate --restart unless-stopped --publish 127.0.0.1:80:8787 --volume poimo-gate-data:/data --env GATE_ORIGIN=http://localhost --env GATE_SETUP_CODE --env GATE_RECOVERY_CODE --env POIMO_URL ghcr.io/poimo-ai/poimo-gate:0.3.0
 ```
 
-Open the gate, register the owner and sign the short example. Remove the setup code from the environment and recreate the container. The example does not require a connection to poimo. Keep Docker access private because it exposes the environment and storage.
+Open the gate, register the owner, then open **Short example** from Home and sign it. Remove the setup code from the environment and recreate the container. The example does not require a connection to poimo. Keep Docker access private because it exposes the environment and storage.
 
 ### Update or recover
 
-Back up first. Stop and remove the container with `docker stop poimo-gate` and `docker rm poimo-gate`. Repeat the run command with the desired published version, keeping the same volume and origin. After updating to 0.2.1, sign out and in once: browsers keep the previous session cookie for up to eight hours. For an owner who has lost every passkey, export a fresh random `GATE_RECOVERY_CODE` before recreating the container, visit `/recover`, then unset the code and recreate the container again.
+Back up first. Stop and remove the container with `docker stop poimo-gate` and `docker rm poimo-gate`. Repeat the run command with the desired published version, keeping the same volume and origin. After updating to 0.3.0, sign out and in once: browsers keep the previous session cookie for up to eight hours. Home then lists recently signed plans, and Projects, People, Your account and Activity are separate pages. For an owner who has lost every passkey, export a fresh random `GATE_RECOVERY_CODE` before recreating the container, visit `/recover`, then unset the code and recreate the container again.
 
 ### Back up and restore
 
@@ -27,7 +27,7 @@ The archive contains the private signing key, tokens and sessions. Use protected
 ```sh
 umask 077
 docker stop poimo-gate
-docker run --rm --volume poimo-gate-data:/data:ro ghcr.io/poimo-ai/poimo-gate:0.2.1 tar -C /data -cf - . > gate-backup.tar
+docker run --rm --volume poimo-gate-data:/data:ro ghcr.io/poimo-ai/poimo-gate:0.3.0 tar -C /data -cf - . > gate-backup.tar
 docker start poimo-gate
 ```
 
@@ -35,7 +35,7 @@ Restore to a fresh volume only. Use the same image version as the backup.
 
 ```sh
 docker volume create poimo-gate-restored
-docker run --rm -i --volume poimo-gate-restored:/data ghcr.io/poimo-ai/poimo-gate:0.2.1 tar -C /data -xf - < gate-backup.tar
+docker run --rm -i --volume poimo-gate-restored:/data ghcr.io/poimo-ai/poimo-gate:0.3.0 tar -C /data -xf - < gate-backup.tar
 ```
 
 **Restoring an old backup can revive removed passkeys, sessions and signing rights.** Keep the restored gate isolated. Stop and remove the previous container, run the restored one with the original origin and `poimo-gate-restored` in place of `poimo-gate-data`, verify the public key, and review and remove obsolete access before reconnecting it.
@@ -64,7 +64,7 @@ The key file holds base64 text with an optional final LF or CRLF. Supply the rec
 
 Use Node.js 24. The tests also need Chrome installed, and Playwright's Firefox (`npx playwright-core install firefox`). Chrome uses a virtual authenticator; Firefox uses a test key marked as a test key. They also use a local SQLite Durable Object.
 
-Run `node src/node.ts` with `GATE_ORIGIN=http://localhost:8787` and `GATE_SETUP_CODE` set privately to a fresh random value of at least 24 characters. Open that exact address. Enter your name and code, optionally name the passkey, and create a discoverable passkey with user verification. Compare the public key and key ID after signing out and back in. Remove the setup setting after enrollment. Protect the local `gate.sqlite` file like a signing key. Use a separate device for a backup passkey.
+Run `node src/node.ts` with `GATE_ORIGIN=http://localhost:8787` and `GATE_SETUP_CODE` set privately to a fresh random value of at least 24 characters. Open that exact address. Enter your name and code, optionally name the passkey, and create a discoverable passkey with user verification. Home shows the public key and key ID. Sign out from **Your account**, sign back in, and compare those values. Remove the setup setting after enrollment. Protect the local `gate.sqlite` file like a signing key. Add a backup passkey from **Your account** and open the link on a separate device.
 
 The gate accepts a canonical HTTPS origin without a path or trailing slash, with HTTP allowed for localhost development. The configured hostname is the passkey relying party ID. It allows five setup attempts per minute across the whole gate. Challenges last two minutes and sessions last eight hours.
 
@@ -126,7 +126,7 @@ npx wrangler@4.177.0 deploy --name WORKER
 npx wrangler@4.177.0 logout
 ```
 
-Open the gate. It should show the same key ID and people as before. Deploying keeps the gate's data, its secrets and the variables set in the dashboard. After updating to 0.2.1, sign out and in once: browsers keep the previous session cookie for up to eight hours.
+Open the gate. It should show the same key ID and people as before. Deploying keeps the gate's data, its secrets and the variables set in the dashboard. After updating to 0.3.0, sign out and in once: browsers keep the previous session cookie for up to eight hours. Home lists recently signed plans. Projects, People, Your account and Activity are separate pages, and each project has a **Who signs** list.
 
 **There is no Cloudflare restore in this version.** Cloudflare retains [30 days of SQLite history](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), but the gate has no control for restoring it. Losing the Worker, its data or the account means enrolling everyone again and giving every machine the new public key.
 
