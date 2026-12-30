@@ -9,6 +9,7 @@ export function management({ db, user }: Home, es: boolean, escape: (s: string) 
     invite: t("Create invitation", "Crear invitación"), replace: t("Replace all passkeys", "Reemplazar todas las llaves"),
     project: t("Add project", "Agregar proyecto"), approve: t("Make approver", "Dar permiso para firmar"),
     revoke: t("Revoke approval rights", "Quitar permiso para firmar"),
+    "replace-token": t("Replace token", "Reemplazar token"),
     setup: t("Set up gate", "Configuración inicial"), "enroll-add": t("Added passkey", "Llave agregada"),
     "enroll-replace": t("Replaced keys", "Llaves reemplazadas"), "enroll-recover": t("Recovered account", "Cuenta recuperada"),
     "enroll-invite": t("Joined", "Se unió"),
@@ -38,7 +39,8 @@ export function management({ db, user }: Home, es: boolean, escape: (s: string) 
   const approvers = db.query("SELECT * FROM approvers")
   for (const { ref } of db.query("SELECT ref FROM projects")) {
     const project = escape(String(ref))
-    html += `<h3>${project}</h3>`
+    html += `<h3>${project}</h3>` + form("replace-token", target(String(ref)) +
+      `<label>${t("New token", "Nuevo token")}<input name="token" type="password" autocomplete="off" required></label>`)
     for (const person of people) {
       const approved = approvers.some(a => a.project === ref && a.person === person.id)
       html += `<p>${display(String(person.id))}</p>` + form(approved ? "revoke" : "approve",
