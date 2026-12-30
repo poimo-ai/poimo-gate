@@ -10,6 +10,7 @@ A change to a page, a style, or how a page behaves is always planned with a requ
 - Danger text `#b91c1c`. Success `#166534`. State dots: received `#16a34a`, pending `#d97706`, example `#71717a`.
 - Type is the system UI stack. Body 14/20. Meta 13/18. Page title 24/32, weight 600.
 - Controls use a 6 px radius. Panels use 8 px. Spacing follows a 4 px unit.
+- List rows keep padding inside the panel. A panel, a heading, a form and a button next to each other keep a gap. A row button does not break inside a word.
 - The menu is a row of tabs on a wide screen and a bottom Menu control at 375 px. The owner sees Home, Projects, People, Your account and Activity. Anyone else sees Home and Your account.
 
 ## Actions

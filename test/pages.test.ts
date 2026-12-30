@@ -24,7 +24,15 @@ test("marked titles shorten without cutting a mark", () => {
   assert.equal(short.includes("⟦U+200B⟧") || !short.includes("⟦U+200"), true)
   assert.doesNotMatch(short, /⟦[^⟧]*$/)
   assert.equal(planTitle("   ", false).text, "Untitled")
+  assert.equal(planTitle("   ", false).empty, true)
+  assert.equal(planTitle("Untitled", false).empty, false)
   assert.equal(planTitle("Plan\u0007title", true).empty, false)
+  let mixed = ""
+  for (let i = 0; i < 80; i++) mixed += "\n" + " ".repeat((i % 7) + 1)
+  const kept = shortenMarked(visible(mixed + "title"), 160)
+  assert.match(kept, /^⟦/)
+  assert.match(kept, /⟧…$/)
+  assert.notEqual(kept, "…")
 })
 
 test("home lists readable receipts and hides revoked ones", async t => {
@@ -129,6 +137,25 @@ test("owner pages, menu, dates and member refusal in Chrome", async t => {
   await page.getByRole("heading", { name: "Your passkeys" }).waitFor()
   await page.getByRole("button", { name: "Sign out" }).waitFor()
   await expectMenu()
+  const accountGap = await page.evaluate(() => {
+    const panel = document.querySelector(".panel")!.getBoundingClientRect()
+    const add = document.querySelector("form.change")!.getBoundingClientRect()
+    const out = document.querySelector("form.logout")!.getBoundingClientRect()
+    const row = document.querySelector(".row")!
+    const style = getComputedStyle(row)
+    return {
+      panelToAdd: add.top - panel.bottom,
+      addToOut: out.top - add.bottom,
+      padLeft: parseFloat(style.paddingLeft),
+    }
+  })
+  assert(accountGap.panelToAdd >= 12)
+  assert(accountGap.addToOut >= 12)
+  assert(accountGap.padLeft >= 16)
+  const ownerId = String(file.db.query("SELECT id FROM people WHERE owner=1")[0]!.id)
+  file.db.query("INSERT INTO credentials VALUES (?,?,?,?,?,?)", random(), ownerId, -257, "test", 0, 0)
+  await page.reload()
+  await page.getByRole("button", { name: "Remove" }).first().waitFor()
 
   await page.getByRole("link", { name: "Activity", exact: true }).click()
   assert.equal(new URL(page.url()).pathname, "/activity")
@@ -164,21 +191,38 @@ test("owner pages, menu, dates and member refusal in Chrome", async t => {
   await page.getByRole("button", { name: "Sign", exact: true }).click()
   await page.getByText("Example only").waitFor()
 
+  const blank = sample({ source: settings.POIMO_URL!, project: "p-11", goal: "535", version: "3" })
+  blank.documents.goal = base64(write("goal", { title: "   ", description: "Empty title.", criteria: ["One"] }))
+  settings.remote = standIn(blank, token, delivered)
+  await page.goto(origin + "/plans/p-11/535/3")
+  await page.waitForSelector("#sign button:enabled")
+  await page.getByRole("button", { name: "Sign", exact: true }).click()
+  await page.getByRole("heading", { name: "Receipt" }).waitFor()
+
   await page.goto(origin)
   const rows = page.locator("a.entry")
   await rows.first().waitFor()
-  assert.equal(await rows.count(), 3)
+  assert.equal(await rows.count(), 4)
+  assert.equal(await page.locator("a.entry .untitled").count(), 1)
+  assert.equal(await page.locator("a.entry .untitled").innerText(), "Untitled")
+  assert.equal(await page.locator("a.entry .plan").count(), 3)
   const texts = await rows.allTextContents()
-  assert.match(texts[0]!, /Example only/)
-  assert.match(texts[1]!, /Pending/)
-  assert.match(texts[2]!, /Received/)
-  assert.match(texts[2]!, /Very long goal title/)
-  assert.match(texts[2]!, /p-11/)
-  assert.match(texts[2]!, /533/)
-  assert.match(texts[2]!, /nILqAwEq/)
+  assert.match(texts[0]!, /Untitled/)
+  assert.match(texts[1]!, /Example only/)
+  assert.match(texts[2]!, /Pending/)
+  assert.match(texts[3]!, /Received/)
+  assert.match(texts[3]!, /Very long goal title/)
+  assert.match(texts[3]!, /p-11/)
+  assert.match(texts[3]!, /533/)
+  assert.match(texts[3]!, /nILqAwEq/)
   assert.equal(await page.locator("form.change").count(), 0)
   assert.equal(await page.locator("h1 .plan, h2 .plan").count(), 0)
-  const local = await page.locator("a.entry time").nth(2).innerText()
+  const local = await page.locator("a.entry time").nth(3).innerText()
+  const expectedLocal = await page.evaluate(() => {
+    const stamp = document.querySelectorAll("a.entry time")[3] as HTMLTimeElement
+    return new Date(stamp.dateTime).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })
+  })
+  assert.equal(local, expectedLocal)
   assert.doesNotMatch(local, /UTC/)
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 
@@ -198,11 +242,32 @@ test("owner pages, menu, dates and member refusal in Chrome", async t => {
   spanish.setDefaultTimeout(15000)
   await spanish.goto(origin)
   await spanish.getByText("Sesión iniciada como Owner").waitFor()
-  await spanish.getByText("Recibido").waitFor()
-  const spanishDate = await spanish.locator("a.entry time").nth(2).innerText()
+  await spanish.getByText("Sin título").waitFor()
+  const spanishDate = await spanish.locator("a.entry time").nth(3).innerText()
+  const expectedSpanish = await spanish.evaluate(() => {
+    const stamp = document.querySelectorAll("a.entry time")[3] as HTMLTimeElement
+    return new Date(stamp.dateTime).toLocaleString("es-AR", { dateStyle: "medium", timeStyle: "short" })
+  })
+  assert.equal(spanishDate, expectedSpanish)
   assert.notEqual(spanishDate, local)
+  assert.equal(await spanish.locator(".entry .state").first().evaluate(el => getComputedStyle(el).display), "flex")
+  assert(await spanish.locator(".entry .state").first().evaluate(el => {
+    const dot = getComputedStyle(el, "::before")
+    return parseFloat(dot.width) >= 8 && parseFloat(dot.height) >= 8
+  }))
+  assert.equal(await spanish.locator("a.entry .untitled").innerText(), "Sin título")
   assert(await spanish.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.equal(await spanish.locator("button.primary").count(), 0)
+  await spanish.goto(origin + "/account")
+  const remove = spanish.getByRole("button", { name: "Eliminar" }).first()
+  await remove.waitFor()
+  const box = await remove.evaluate(el => {
+    const style = getComputedStyle(el)
+    return { wrap: style.whiteSpace, height: el.getBoundingClientRect().height, line: parseFloat(style.lineHeight) || 20 }
+  })
+  assert.equal(box.wrap, "nowrap")
+  assert(box.height < box.line * 2)
+  assert(await spanish.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 
   await page.goto(origin + "/people")
   await page.getByLabel("Invitee name").fill("Guest")
@@ -215,9 +280,11 @@ test("owner pages, menu, dates and member refusal in Chrome", async t => {
   await member.getByText("Signed in as Guest").waitFor()
   assert.equal(await member.getByRole("link", { name: "Projects", exact: true }).count(), 0)
   assert.equal(await member.getByRole("link", { name: "Home", exact: true }).count() > 0, true)
-  const refused = await member.goto(origin + "/projects")
-  assert.equal(refused?.status(), 403)
-  await member.getByRole("heading", { name: "You cannot open this page." }).waitFor()
+  for (const path of ["/projects", "/people", "/activity", "/projects/p-11"]) {
+    const refused = await member.goto(origin + path)
+    assert.equal(refused?.status(), 403)
+    await member.getByRole("heading", { name: "You cannot open this page." }).waitFor()
+  }
 
   await page.goto(origin + "/projects/p-11")
   const revoked = page.waitForNavigation()
@@ -226,6 +293,7 @@ test("owner pages, menu, dates and member refusal in Chrome", async t => {
   await page.locator(".row", { hasText: "Owner ·" }).getByRole("button", { name: "Make approver" }).waitFor()
   await page.goto(origin)
   assert.equal(await page.locator("a.entry").count(), 1)
+  assert.match(await page.locator("a.entry").innerText(), /Example only/)
   await page.goto(receiptUrl)
   await page.getByRole("heading", { name: "Plan unavailable" }).waitFor()
 })

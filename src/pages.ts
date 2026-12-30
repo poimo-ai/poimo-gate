@@ -60,7 +60,14 @@ export function shortenMarked(marked: string, limit = 160) {
   const slice = marked.slice(0, end)
   const open = slice.lastIndexOf("⟦")
   const close = slice.lastIndexOf("⟧")
-  if (open > close) end = open
+  if (open > close) {
+    if (open === 0) {
+      const markerEnd = marked.indexOf("⟧")
+      if (markerEnd >= 0) return marked.slice(0, markerEnd + 1) + (markerEnd + 1 < marked.length ? "…" : "")
+    }
+    end = open
+  }
+  if (end <= 0) return "…"
   return marked.slice(0, end) + "…"
 }
 
@@ -136,12 +143,13 @@ export const css = `
 *{box-sizing:border-box}
 body{margin:0;color:#18181b;background:#fafafa;font:400 .875rem/1.25rem ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
 h1{font-size:1.5rem;line-height:2rem;letter-spacing:-.025em;margin:0 0 1.5rem;font-weight:600}
-h2{font-size:.875rem;line-height:1.25rem;margin:0 0 .75rem;font-weight:600}
+h2{font-size:.875rem;line-height:1.25rem;margin:1.5rem 0 .75rem;font-weight:600}
+h1+h2{margin-top:0}
 p{margin:.25rem 0 0}
 a{color:inherit}
 .wrap{max-width:68rem;margin:auto;padding:0 2rem}
 header{background:#fff;border-bottom:1px solid #e4e4e7}
-.bar{display:flex;align-items:center;gap:.75rem;min-height:3.5rem;flex-wrap:wrap}
+.bar{display:flex;align-items:center;gap:.75rem;min-height:3.5rem;flex-wrap:wrap;padding:.75rem 0 .25rem}
 .logo{font-size:1rem;letter-spacing:-.025em;font-weight:600;text-decoration:none}
 .logo span{font-weight:400;color:#71717a}
 .who{margin-left:auto;color:#71717a;font-size:.8125rem}
@@ -159,10 +167,12 @@ button.primary{background:#18181b;color:#fff;border:0;min-height:2.75rem;padding
 button.primary:hover{background:#3f3f46}
 button:disabled{opacity:.5;cursor:not-allowed}
 :focus-visible{outline:2px solid #18181b;outline-offset:2px}
+.entry:focus-visible{outline-offset:-2px}
 .panel{background:#fff;border:1px solid #e4e4e7;border-radius:8px;overflow:hidden}
 .entry{display:grid;grid-template-columns:1fr 11rem 8rem;gap:1rem;align-items:center;padding:1rem 1.25rem;border-top:1px solid #f0f0f2;text-decoration:none;color:inherit}
 .entry:first-child{border:0}
 .plan{display:block;font-weight:500;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none;direction:ltr;unicode-bidi:isolate}
+.untitled{display:block;font-weight:500;color:#3f3f46}
 .refs,.meta,time{font-size:.8125rem;line-height:1.125rem;color:#71717a}
 .state{display:flex;align-items:center;gap:.5rem;color:#3f3f46;font-size:.8125rem}
 .state:before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:#16a34a;flex:none}
@@ -174,11 +184,16 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .keyline{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.5rem;color:#3f3f46}
 code,pre{font:400 .8125rem/1.375rem ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;direction:ltr;unicode-bidi:isolate;font-variant-ligatures:none;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 code{user-select:all}
+dd{margin:0}
 .quiet{color:#71717a}
 .stack{display:grid;gap:1rem}
-.row{display:flex;justify-content:space-between;gap:1rem;align-items:center;padding:.75rem 0;border-top:1px solid #f0f0f2}
+.row{display:flex;justify-content:space-between;gap:1rem;align-items:center;padding:1rem 1.25rem;border-top:1px solid #f0f0f2}
 .row:first-child{border:0}
+.row p,.row>code{min-width:0}
+.row form,.row button{flex:none}
+.row button{white-space:nowrap;overflow-wrap:normal}
 form.change,form.logout{margin:0}
+.panel+.panel,.panel+form.change,.panel+form.logout,.panel+h2,form.change+.panel,form.change+form.logout,h2+form.change{margin-top:1rem}
 dialog{max-width:min(80vw,26rem);overflow-wrap:anywhere;border:1px solid #d4d4d8;border-radius:8px;padding:1.5rem}
 .review pre{white-space:pre-wrap;overflow-wrap:anywhere;font:1rem/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none;background:#fff;padding:1rem;direction:ltr;unicode-bidi:isolate;border:1px solid #e4e4e7;border-radius:4px}
 [role=alert]{color:#b91c1c}
@@ -194,8 +209,10 @@ ol.activity{padding-left:1.25rem}
 .pop a{display:block;padding:.75rem;border-radius:4px;text-decoration:none}
 .who{margin-left:0}
 .keygrid,.entry{display:block}
-.entry{padding:.75rem 1rem}
-.entry time,.entry .state{display:block;margin-top:.25rem}
+.entry,.row{padding:.75rem 1rem}
+.row{flex-wrap:wrap}
+.entry time{display:block;margin-top:.25rem}
+.entry .state{margin-top:.25rem}
 }
 `
 
