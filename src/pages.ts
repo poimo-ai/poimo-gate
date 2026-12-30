@@ -6,6 +6,7 @@ const english = {
   link: "Share this one-use link privately. It expires in one hour. Reload to return.",
   origin: "Set GATE_ORIGIN to the gate’s address.",
   code: "Set GATE_SETUP_CODE to a random code of at least 24 characters.",
+  shortCode: "GATE_SETUP_CODE is set but too short. Use at least 24 characters.",
   setup: "Set up your gate", name: "Your name", secret: "Setup code",
   create: "Create a passkey", login: "Sign in with a passkey", logout: "Sign out",
   public: "Public key", id: "Key ID", hello: "Signed in as",
@@ -19,6 +20,7 @@ const spanish: typeof english = {
   link: "Compartí este enlace de un solo uso en privado. Vence en una hora. Recargá para volver.",
   origin: "Configurá GATE_ORIGIN con la dirección de la puerta.",
   code: "Configurá GATE_SETUP_CODE con un código aleatorio de al menos 24 caracteres.",
+  shortCode: "GATE_SETUP_CODE ya está configurado, pero es demasiado corto. Usá al menos 24 caracteres.",
   setup: "Configurá tu puerta", name: "Tu nombre", secret: "Código de configuración",
   create: "Crear una llave de acceso", login: "Entrar con una llave de acceso", logout: "Cerrar sesión",
   public: "Clave pública", id: "ID de clave", hello: "Sesión iniciada como",
@@ -32,7 +34,7 @@ export function escapeHtml(value: string) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;")
 }
 
-type View = "origin" | "code" | "setup" | "login" | Home | "join" | "recover"
+type View = "origin" | "code" | "shortCode" | "setup" | "login" | Home | "join" | "recover"
 
 export function page(request: Request, view: View, status = 200) {
   const es = /^es\b/i.test(request.headers.get("accept-language") ?? "")
@@ -45,7 +47,7 @@ export function page(request: Request, view: View, status = 200) {
       <form action="/logout" method="post"><button>${t.logout}</button></form>
       <dialog><p data-backup="${t.backup}">${t.link}</p><output><a></a></output></dialog>${feedback}
       ${management(view, es, escapeHtml)}<script defer src="/auth.js"></script>`
-  } else if (view === "code" || view === "origin") {
+  } else if (view === "code" || view === "shortCode" || view === "origin") {
     content = `<h1>${t[view]}</h1>`
   } else {
     const setup = view !== "login"

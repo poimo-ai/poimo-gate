@@ -36,8 +36,10 @@ export async function exercise(db: Database, advanceHour = () => {}) {
     check((await call("/")).text.includes("GATE_ORIGIN"), "missing origin")
     check((await call("/setup/begin", { code })).status === 503, "unconfigured")
     env.GATE_ORIGIN = origin
-    env.GATE_SETUP_CODE = code.slice(0, 10)
-    check((await call("/setup/begin", { code: env.GATE_SETUP_CODE })).status === 403, "short code")
+    for (const short of [code.slice(0, 1), " " + code.slice(0, 23) + " "]) {
+      env.GATE_SETUP_CODE = short
+      check((await call("/setup/begin", { code: short })).status === 403, "short code")
+    }
     env.GATE_SETUP_CODE = code
     await call("/")
     const recover = { kind: "recover", grant: recovery }
@@ -79,7 +81,11 @@ export async function exercise(db: Database, advanceHour = () => {}) {
     const { person, id } = registrations[index]!
     const cookie = enrolled[index]!.cookie
     check(["HttpOnly", "SameSite=Strict", "Secure"].every(s => cookie.includes(s)), "cookie flags")
+    env.GATE_SETUP_CODE = code.slice(0, 23)
+    check(!(await call("/")).text.includes("GATE_SETUP_CODE"), "setup hidden on login")
     const home = await call("/", undefined, cookie)
+    check(!home.text.includes("GATE_SETUP_CODE"), "setup hidden from owner")
+    env.GATE_SETUP_CODE = code
     const [gate] = db.query("SELECT * FROM gate")
     check(gate && home.text.includes(String(gate.pub)) && home.text.includes(String(gate.kid)), "identity")
     check(home.text.includes("&lt;owner&gt;"), "escaped name")
