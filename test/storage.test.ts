@@ -5,7 +5,31 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { open } from "../src/node.ts"
+import { DatabaseSync } from "node:sqlite"
 import { exercise } from "./exercise.ts"
+import { check020 } from "./migrate.ts"
+import type { Database } from "../src/store.ts"
+
+test("0.2.0 database keeps earlier rows and reads passkey dates from the log", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "gate-020-"))
+  const file = new DatabaseSync(join(dir, "gate.sqlite"))
+  t.after(() => { file.close(); rmSync(dir, { recursive: true }) })
+  const db: Database = {
+    query: (sql, ...args) => file.prepare(sql).all(...args) as Record<string, string | number>[],
+    atomic(work) {
+      file.exec("BEGIN IMMEDIATE")
+      try {
+        const result = work()
+        file.exec("COMMIT")
+        return result
+      } catch (error) {
+        file.exec("ROLLBACK")
+        throw error
+      }
+    },
+  }
+  await check020(db)
+})
 
 test("gate on a SQLite file", async t => {
   const dir = mkdtempSync(join(tmpdir(), "gate-"))

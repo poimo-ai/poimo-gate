@@ -106,7 +106,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
     const fields = [read("goal", docs.goal), read("plan", docs.plan), ...docs.tasks.map(task => read("task", task))]
     const expected = fields.flatMap(doc => Object.values(doc).flatMap(value =>
       Array.isArray(value) ? [String(value.length), ...value] : [value]))
-    assert.deepEqual(await member.locator("pre").allTextContents(), expected.map(visible))
+    assert.deepEqual(await member.locator(".signed").allTextContents(), expected.map(visible))
     assert(await member.evaluate(() => document.body.scrollWidth <= innerWidth && !("injected" in window)))
     await member.locator("pre").nth(4).evaluate(el => el.scrollIntoView({ block: "center" }))
     await member.screenshot({ path: "review-" + width + ".png" })
@@ -115,7 +115,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
       await sign.click()
       await member.getByRole("button", { name: "Sign in with a passkey" }).click()
       await member.waitForSelector("#sign button:enabled")
-      assert.deepEqual(await member.locator("pre").allTextContents(), expected.map(visible))
+      assert.deepEqual(await member.locator(".signed").allTextContents(), expected.map(visible))
     }
     await sign.click()
     await member.getByRole("heading", { name: "Receipt" }).waitFor()
@@ -133,6 +133,8 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   const confirmed = page.waitForRequest(origin + "/change/finish")
   const replaced = page.waitForNavigation()
   await page.getByRole("button", { name: "Reemplazar token" }).click()
+  await page.getByText("El token anterior deja de usarse al instante", { exact: false }).waitFor()
+  await page.getByRole("button", { name: "Continuar" }).click()
   assert((await confirmed).postDataJSON().signature)
   await replaced
   await page.goto(origin + "/activity")
@@ -164,6 +166,8 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   await next.getByText("Signed in as Guest").waitFor()
   await next.goto(origin + "/account")
   await next.getByRole("button", { name: "Remove" }).first().click()
+  await next.getByText("This passkey stops working", { exact: false }).waitFor()
+  await next.getByRole("button", { name: "Continue" }).click()
   await next.getByRole("button", { name: "Remove" }).first().waitFor({ state: "detached" })
   await member.goto(origin)
   await member.getByRole("button", { name: "Sign in with a passkey" }).click()
@@ -176,9 +180,12 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
 
   await page.goto(origin + "/people")
   await page.getByRole("button", { name: "Reemplazar todas las llaves" }).click()
+  await page.getByText("Nada cambia hasta que esta persona abra el enlace", { exact: false }).waitFor()
+  await page.getByRole("button", { name: "Continuar" }).click()
   await page.locator("output").waitFor()
   await other.goto(origin)
   await other.goto(await page.locator("output").innerText())
+  await other.getByText("Your earlier passkeys will stop working when you create the new one.").waitFor()
   await other.getByText("Create a passkey", { exact: true }).click()
   await other.getByText("Signed in as Guest").waitFor()
   await next.reload()
@@ -186,7 +193,8 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
   const restored = await device()
   await restored.goto(origin + "/recover")
   await restored.getByLabel("Recovery code").fill(settings.GATE_RECOVERY_CODE)
-  await restored.getByRole("button").click()
+  await restored.getByText("Your earlier passkeys will stop working when you create the new one.").waitFor()
+  await restored.getByRole("button", { name: "Create a passkey" }).click()
   await restored.getByText("Signed in as <owner>").waitFor()
   assert.deepEqual(await restored.locator("dd").allTextContents(), pub)
   await restored.goto(origin + "/projects/demo")
