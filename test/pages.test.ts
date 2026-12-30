@@ -123,8 +123,8 @@ test("owner pages, menu, dates and member refusal in Chrome", async t => {
   await page.getByRole("link", { name: "p-11" }).click()
   assert.equal(new URL(page.url()).pathname, "/projects/p-11")
   await expectMenu()
-  await page.getByRole("button", { name: "Make approver" }).last().click()
-  await page.getByText("Revoke approval rights").waitFor()
+  await page.getByRole("heading", { name: "Who signs" }).waitFor()
+  assert.equal(await page.getByRole("checkbox", { name: /Owner/ }).isChecked(), true)
   assert.equal(new URL(page.url()).pathname, "/projects/p-11")
 
   await page.getByRole("link", { name: "People", exact: true }).click()
@@ -287,10 +287,12 @@ test("owner pages, menu, dates and member refusal in Chrome", async t => {
   }
 
   await page.goto(origin + "/projects/p-11")
+  await page.getByRole("checkbox", { name: /Owner/ }).uncheck()
   const revoked = page.waitForNavigation()
-  await page.locator(".row", { hasText: "Owner ·" }).getByRole("button", { name: "Revoke approval rights" }).click()
+  await page.getByRole("button", { name: "Save signers" }).click()
+  await page.getByRole("button", { name: "Continue" }).click()
   await revoked
-  await page.locator(".row", { hasText: "Owner ·" }).getByRole("button", { name: "Make approver" }).waitFor()
+  await page.getByText("Nobody can sign this project's plans.").waitFor()
   await page.goto(origin)
   assert.equal(await page.locator("a.entry").count(), 1)
   assert.match(await page.locator("a.entry").innerText(), /Example only/)

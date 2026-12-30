@@ -22,15 +22,22 @@ type Input = Parameters<typeof sign>[1] & Parameters<typeof changeAccess>[3] & P
 async function input(request: Request): Promise<Input> {
   if (request.headers.get("content-type") !== "application/json" || !request.body) throw Error()
   const reader = request.body.getReader()
-  const buffer = new Uint8Array(16384)
+  const chunks: Uint8Array[] = []
   let size = 0
   while (true) {
     const { done, value } = await reader.read()
     if (done) break
-    buffer.set(value, size)
     size += value.length
+    if (size > 16384) throw Error("too long")
+    chunks.push(value)
   }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)))
+  const buffer = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    buffer.set(chunk, offset)
+    offset += chunk.length
+  }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer))
 }
 
 const deny = (status = 403) => new Response(null, { status })
@@ -142,7 +149,10 @@ async function route(request: Request, db: Database, env: Settings) {
 }
 
 export async function handle(request: Request, db: Database, env: Settings) {
-  const response = await route(request, db, env).catch(() => deny(400))
+  const response = await route(request, db, env).catch(error =>
+    error instanceof Error && error.message === "too long"
+      ? Response.json({ error: "too-long" }, { status: 400 })
+      : deny(400))
   response.headers.set("Content-Security-Policy",
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
   response.headers.set("X-Frame-Options", "DENY")

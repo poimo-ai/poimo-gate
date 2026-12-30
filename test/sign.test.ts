@@ -88,8 +88,7 @@ test("signing page index, values, impostor labels and proof", async t => {
   await page.getByLabel("poimo token").fill(token)
   await page.getByRole("button", { name: "Add project" }).click()
   await page.getByRole("link", { name: "p-11" }).click()
-  await page.getByRole("button", { name: "Make approver" }).last().click()
-  await page.getByText("Revoke approval rights").waitFor()
+  await page.getByRole("heading", { name: "Who signs" }).waitFor()
 
   const version = "nILqAwEqyA3PmLOhwaQwF_1vLsOtJmwl"
   const plan = eightTasks({ source: settings.POIMO_URL!, project: "p-11", goal: "533", version })

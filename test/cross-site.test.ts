@@ -171,8 +171,7 @@ for (const name of ["chrome", "firefox"] as const) {
     await page.getByRole("button", { name: "Add project" }).click()
     await page.getByRole("link", { name: "demo" }).waitFor()
     await page.goto(origin + "/projects/demo")
-    await page.getByRole("button", { name: "Make approver" }).last().click()
-    await page.getByText("Revoke approval rights").waitFor()
+    await page.getByRole("heading", { name: "Who signs" }).waitFor()
 
     const openFromOtherSite = async () => {
       const tab = await context.newPage()
