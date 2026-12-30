@@ -1,6 +1,7 @@
 import { planPage, sign, type PlanSettings } from "./plans.ts"
 import { verifyAssertion, verifyRegistration, type Registration, type Assertion } from "./passkey.ts"
-import { css, page, script } from "./pages.ts"
+import { accountPage, activityPage, homePage, peoplePage, projectPage, projectsPage } from "./manage.ts"
+import { css, language, notice, page, script } from "./pages.ts"
 import { changeAccess, redeem } from "./access.ts"
 import { advance, current, enroll, event, signIn, spend, attempt, credential, digest, issue, owner, publicIdentity, random, type Database } from "./store.ts"
 
@@ -55,12 +56,29 @@ async function route(request: Request, db: Database, env: Settings) {
     if (path === "/auth.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } })
     if (path === "/join") return page(request, "join")
     if (path === "/recover" && person) return page(request, "recover")
-    if (path !== "/") return deny(404)
-    if (!person) return page(request, ready ? "setup" : length ? "shortCode" : "code")
+    if (!person) {
+      if (path !== "/") return deny(404)
+      return page(request, ready ? "setup" : length ? "shortCode" : "code")
+    }
     const user = current(db, sessionId)
-    if (!user) return page(request, "login")
+    const signed = ["/", "/projects", "/people", "/account", "/activity"]
+    const project = /^\/projects\/([\w-]{1,100})$/.exec(path)
+    if (!user) {
+      if (path === "/" || signed.includes(path) || project) return page(request, "login")
+      return deny(404)
+    }
+    const { t } = language(request)
+    const ownerPage = path === "/projects" || path === "/people" || path === "/activity" || Boolean(project)
+    if (ownerPage && !user.owner) return notice(request, t.forbidden, 403, user)
     const { pub, kid } = await publicIdentity(db)
-    return page(request, { db, user, pub: String(pub), kid: String(kid) })
+    const home = { db, user, pub: String(pub), kid: String(kid), env, session: sessionId }
+    if (path === "/") return homePage(request, home)
+    if (path === "/projects") return projectsPage(request, home)
+    if (project) return projectPage(request, home, project[1]!)
+    if (path === "/people") return peoplePage(request, home)
+    if (path === "/account") return accountPage(request, home)
+    if (path === "/activity") return activityPage(request, home)
+    return notice(request, t.missing, 404, user)
   }
 
   if (request.method !== "POST" || request.headers.get("origin") !== gate.origin) return deny()
