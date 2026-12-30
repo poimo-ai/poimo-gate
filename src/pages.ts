@@ -197,21 +197,23 @@ form.change,form.logout{margin:0}
 dialog{max-width:min(80vw,26rem);overflow-wrap:anywhere;border:1px solid #d4d4d8;border-radius:8px;padding:1.5rem}
 .review pre,.review .signed{white-space:pre-wrap;overflow-wrap:anywhere;font:1rem/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none;background:#fff;padding:1rem;direction:ltr;unicode-bidi:isolate;border:1px solid #e4e4e7;border-radius:4px}
 .signbar{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:0 -2rem 1.5rem;padding:.75rem 2rem;background:#fff;border-bottom:1px solid #e4e4e7}
-.signbar .names{min-width:0}
+.signbar .names{min-width:0;flex:1}
 .signbar .plan{font-size:1rem}
+.signbar form{flex:none}
+.signbar button{white-space:nowrap;overflow-wrap:normal}
 .signbar #warning:empty{display:none}
 .jump{display:none}
 .reader{display:grid;grid-template-columns:12rem minmax(0,1fr);gap:2.5rem}
 .index{position:sticky;top:6.5rem;max-height:calc(100vh - 8rem);overflow:auto;align-self:start}
 .index a,.indexpop a{display:block;padding:.5rem .75rem;border-radius:6px;text-decoration:none;color:#3f3f46}
 .index a[aria-current],.indexpop a[aria-current]{background:#f4f4f5;color:#18181b}
-.index .plan,.indexpop .plan{margin-top:.15rem;font-size:.8125rem;font-weight:400}
+.index .plan,.indexpop .plan,.index .untitled,.indexpop .untitled{margin-top:.15rem;font-size:.8125rem;font-weight:400}
 .review section{margin-top:2rem;scroll-margin-top:6.5rem}
 .review section h2{font-size:1rem;line-height:1.5rem;padding:.75rem 0;border-top:2px solid #18181b}
 .review .field{margin-bottom:1rem}
 .review .field h3{color:#3f3f46;margin:0 0 .35rem;font-weight:500}
 .review h2 .plan,.review h3 .plan{display:inline;padding:0;border:0;background:transparent;font-size:inherit}
-[role=alert]{color:#b91c1c}
+[role=alert]{color:#b91c1c;scroll-margin-top:4.5rem;scroll-margin-bottom:var(--signbar-space,0px)}
 ol.activity{padding-left:1.25rem}
 @media(max-width:48rem){
 .wrap{padding-inline:1rem}
@@ -228,8 +230,10 @@ ol.activity{padding-left:1.25rem}
 .row{flex-wrap:wrap}
 .entry time{display:block;margin-top:.25rem}
 .entry .state{margin-top:.25rem}
-body:has(main.review) .menu{position:static;transform:none;margin-left:auto}
+body:has(main.sign) .menu{position:relative;z-index:4;bottom:auto;left:auto;transform:none;margin-left:auto}
+body:has(main.sign) .pop{top:calc(100% + .25rem);bottom:auto;left:auto;right:0;transform:none}
 .signbar{position:fixed;top:auto;bottom:0;left:0;right:0;margin:0;padding:.75rem 1rem calc(.75rem + env(safe-area-inset-bottom));border-top:1px solid #d4d4d8;border-bottom:0}
+.signbar .plan{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .jump{display:flex;align-items:center;gap:.75rem;position:sticky;top:0;z-index:3;margin:0 -1rem 1rem;padding:.5rem 1rem;background:#fff;border-bottom:1px solid #e4e4e7}
 .jump .now{margin:0;font-weight:600}
 .indexbtn summary{list-style:none;border:1px solid #d4d4d8;background:#fff;border-radius:6px;padding:.5rem .75rem;font-weight:500;cursor:pointer}
@@ -237,7 +241,7 @@ body:has(main.review) .menu{position:static;transform:none;margin-left:auto}
 .indexpop{position:absolute;top:100%;left:1rem;right:1rem;max-height:55vh;overflow:auto;padding:.5rem;border:1px solid #d4d4d8;border-radius:8px;background:#fff}
 .reader{display:block}
 .index{display:none}
-main.review{padding-bottom:8rem}
+main.sign{padding-bottom:var(--signbar-space,8rem)}
 .review section{scroll-margin-top:4.5rem}
 .review section h2{position:sticky;top:3.25rem;background:#f4f4f5;padding:.75rem 1rem;border:0;border-bottom:1px solid #d4d4d8}
 }
@@ -315,6 +319,23 @@ function parseLabel(label) {
     return { id: 'task-' + n, heading: words.task + ' ' + n, field: words.check + ' ' + match[2] }
   }
 }
+function shortenMarked(marked, limit) {
+  if (marked.length <= limit) return marked
+  let end = limit
+  if (/[\uDC00-\uDFFF]/.test(marked[end] ?? '')) end--
+  const slice = marked.slice(0, end)
+  const open = slice.lastIndexOf('⟦')
+  const close = slice.lastIndexOf('⟧')
+  if (open > close) {
+    if (open === 0) {
+      const markerEnd = marked.indexOf('⟧')
+      if (markerEnd >= 0) return marked.slice(0, markerEnd + 1) + (markerEnd + 1 < marked.length ? '…' : '')
+    }
+    end = open
+  }
+  if (end <= 0) return '…'
+  return marked.slice(0, end) + '…'
+}
 function addIndex(id, heading, title) {
   for (const nav of document.querySelectorAll('.index, .indexpop')) {
     let link = nav.querySelector('a[href="#' + id + '"]')
@@ -325,14 +346,15 @@ function addIndex(id, heading, title) {
       nav.append(link)
     }
     if (title != null) {
-      let copy = link.querySelector('.plan')
+      const blank = !String(title).trim()
+      let copy = link.querySelector('.plan, .untitled')
       if (!copy) {
         copy = document.createElement('span')
-        copy.className = 'plan'
         link.append(copy)
       }
+      copy.className = blank ? 'untitled' : 'plan'
       copy.textContent = ''
-      copy.append(document.createTextNode(title))
+      copy.append(document.createTextNode(blank ? (es ? 'Sin título' : 'Untitled') : shortenMarked(title, 80)))
     }
   }
 }
@@ -376,8 +398,17 @@ function markCurrent() {
   for (const block of blocks) if (block.getBoundingClientRect().top <= 120) current = block
   const now = document.querySelector('.now')
   if (now) now.textContent = current ? current.querySelector('h2').childNodes[0].textContent : ''
-  for (const link of document.querySelectorAll('.index a, .indexpop a'))
-    link.toggleAttribute('aria-current', Boolean(current) && link.getAttribute('href') === '#' + current.id)
+  for (const link of document.querySelectorAll('.index a, .indexpop a')) {
+    if (Boolean(current) && link.getAttribute('href') === '#' + current.id) link.setAttribute('aria-current', 'true')
+    else link.removeAttribute('aria-current')
+  }
+}
+function fitBar() {
+  const bar = document.querySelector('.signbar')
+  if (!bar || !document.querySelector('main.sign')) return
+  const phone = matchMedia('(max-width:48rem)').matches
+  const space = phone ? Math.ceil(bar.getBoundingClientRect().height) + 8 + 'px' : '0px'
+  document.documentElement.style.setProperty('--signbar-space', space)
 }
 async function draw() {
   let field
@@ -418,11 +449,19 @@ async function draw() {
   document.querySelector('#sign button').disabled = false
   const target = location.hash && document.getElementById(location.hash.slice(1))
   if (target) target.scrollIntoView()
+  fitBar()
   markCurrent()
 }
 if (section) {
   addEventListener('scroll', markCurrent, { passive: true })
-  draw().catch(() => { if (alert) alert.textContent = alert.dataset.error })
+  addEventListener('resize', fitBar)
+  document.querySelector('.indexpop')?.addEventListener('click', event => {
+    if (!(event.target instanceof Element) || !event.target.closest('a')) return
+    const box = document.querySelector('.indexbtn')
+    if (box) box.open = false
+  })
+  fitBar()
+  draw().catch(() => { if (alert) alert.textContent = alert.dataset.error; fitBar() })
 }
 for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubmit = async event => {
   const button = form.querySelector('button')
@@ -438,6 +477,7 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     const payload = path === '/sign' ? {snapshot: section.dataset.id, proof} : path === '/change' ? {change: fields} : fields
     const {challenge, person, rpId, name: invited, ids, exclude, warning} = await post(form, 'begin', payload)
     if (warning) document.querySelector('#warning').textContent = warning
+    fitBar()
     const name = invited || form.elements.person?.value
     const common = { challenge: bytes(challenge), timeout: 110000 }
     const key = setup ? await navigator.credentials.create({publicKey: {
@@ -481,7 +521,8 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     if (alert) alert.textContent = alert.dataset[error === 429 ? 'limit' : error === 'browser' ? 'browser' : 'error']
     if (error.name === 'InvalidStateError') alert.textContent = document.documentElement.lang === 'es'
       ? 'Ya tenés una llave acá. Usá otro dispositivo.' : 'This device already has a passkey. Use another device.'
-    alert?.scrollIntoView()
+    fitBar()
+    alert?.scrollIntoView({ block: "center" })
     button.disabled = path === '/sign' && !proof
   }
 }

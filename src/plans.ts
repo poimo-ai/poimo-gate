@@ -265,7 +265,7 @@ export async function planPage(ctx: Context, req: Request, path: string) {
     const stored = db.query("SELECT originals FROM snapshots WHERE id=?", id)[0]!
     const goal = read("goal", originals(JSON.parse(String(stored.originals))).goal)
     const title = planTitle(goal.title, es)
-    return frame(req, { title: t("Review plan", "Revisar plan"), user, main: "review", body: `
+    return frame(req, { title: t("Review plan", "Revisar plan"), user, main: "review sign", body: `
       <div class="signbar"><div class="names">
         <span class="plan">${escapeHtml(title.text)}</span>
         <span class="refs">${escapeHtml(ref.project)} · ${escapeHtml(ref.goal)} · ${escapeHtml(shortVersion(ref.version))}</span>

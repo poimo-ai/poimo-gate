@@ -121,12 +121,27 @@ test("signing page index, values, impostor labels and proof", async t => {
       await links.nth(i).click()
       const heading = tab.locator("section h2").nth(i)
       await heading.waitFor()
+      if (width === 375)
+        assert.equal(await tab.locator(".indexbtn").evaluate(el => (el as HTMLDetailsElement).open), false)
       assert.equal(await heading.evaluate(el => {
         const box = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.left + 8, box.top + Math.min(8, box.height / 2))
         return box.top >= 0 && box.top < innerHeight && box.bottom > 0
+          && Boolean(hit && (el === hit || el.contains(hit)))
       }), true)
       assert.match(await heading.innerText(), new RegExp("^" + labels[i]))
     }
+    const signLabel = await tab.locator("#sign button").evaluate(el => {
+      const style = getComputedStyle(el)
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return { wrap: style.whiteSpace, lines: range.getClientRects().length, width: el.getBoundingClientRect().width }
+    })
+    assert.equal(signLabel.wrap, "nowrap")
+    assert.equal(signLabel.lines, 1)
+    assert(signLabel.width >= 64)
+    assert.equal(await tab.locator(".index a[aria-current='true'], .indexpop a[aria-current='true']").count() > 0, true)
+    assert.equal(await tab.locator("[aria-current='']").count(), 0)
     for (const place of ["top", "middle", "end"] as const) {
       await tab.evaluate(where => {
         const max = document.documentElement.scrollHeight - innerHeight
@@ -162,6 +177,7 @@ test("signing page index, values, impostor labels and proof", async t => {
   assert.equal(stored[0][0], "goal / title")
   await page.getByRole("button", { name: "Sign", exact: true }).click()
   await page.getByRole("heading", { name: "Receipt" }).waitFor()
+  const receiptUrl = page.url()
 
   const impostor = eightTasks({ source: settings.POIMO_URL!, project: "p-11", goal: "534", version: "2" }, true)
   settings.remote = standIn(impostor, token, new Set())
@@ -212,4 +228,66 @@ test("signing page index, values, impostor labels and proof", async t => {
   await page.reload()
   await page.getByRole("alert").waitFor()
   assert.equal(await page.locator("#sign button").isDisabled(), true)
+  await page.unroute("**/parts/**")
+
+  const tallTitle = "A".repeat(158)
+  const tall = eightTasks({ source: settings.POIMO_URL!, project: "p-11", goal: "536", version: "4" })
+  tall.latest = "5"
+  tall.documents.goal = base64(write("goal", {
+    title: tallTitle, description: "Keep source text visible.", criteria: ["Show the index"],
+  }))
+  tall.documents.tasks[0] = base64(write("task", {
+    id: "task-1", title: "   ", description: "Blank title.", checks: [],
+    kind: "build", repository: "demo", environment: "test",
+  }))
+  tall.documents.tasks[1] = base64(write("task", {
+    id: "task-2", title: "Marked\u200B" + "title ".repeat(40), description: "Long title.", checks: ["Check 2"],
+    kind: "build", repository: "demo", environment: "test",
+  }))
+  settings.remote = standIn(tall, token, new Set())
+  const phone = await device("en-US", 375)
+  await phone.context().addCookies((await page.context().cookies()).map(cookie => ({
+    name: cookie.name, value: cookie.value, domain: "localhost", path: "/", secure: true, httpOnly: true, sameSite: "Lax" as const,
+  })))
+  await phone.goto(origin + "/plans/p-11/536/4")
+  await phone.waitForSelector("#sign button:enabled")
+  assert.match(await phone.locator("#warning").innerText(), /Another version/)
+  await phone.locator(".indexbtn summary").click()
+  assert.equal(await phone.locator(".indexpop a[href='#task-1'] .untitled").textContent(), "Untitled")
+  const shortened = await phone.locator(".indexpop a[href='#task-2'] .plan").textContent() ?? ""
+  assert.match(shortened, /⟦U\+200B⟧/)
+  assert.match(shortened, /…$/)
+  assert.doesNotMatch(shortened, /⟦[^⟧]*$/)
+  await phone.locator(".indexbtn summary").click()
+  await phone.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+  await phone.route("**/sign/begin", route => route.fulfill({ status: 500, body: "no" }))
+  await phone.getByRole("button", { name: "Sign", exact: true }).click()
+  await phone.getByText("Could not complete. Reload to retry.").waitFor()
+  assert.equal(await phone.locator("[role=alert]").evaluate(el => {
+    const alertBox = el.getBoundingClientRect()
+    const bar = document.querySelector(".signbar")!.getBoundingClientRect()
+    const hit = document.elementFromPoint(alertBox.left + 8, alertBox.top + Math.min(8, alertBox.height / 2))
+    return alertBox.height > 0 && alertBox.bottom <= bar.top && Boolean(hit && (el === hit || el.contains(hit)))
+  }), true)
+  assert.equal(await phone.locator(".menu").evaluate(el => getComputedStyle(el).position), "relative")
+  await phone.locator(".menu summary").click()
+  const menuButton = await phone.locator(".menu summary").boundingBox()
+  const menuPop = await phone.locator(".pop").boundingBox()
+  assert(menuButton && menuPop)
+  assert(Math.abs(menuPop.y - (menuButton.y + menuButton.height)) < 24)
+  await phone.close()
+
+  const receiptPhone = await device("en-US", 375)
+  await receiptPhone.context().addCookies((await page.context().cookies()).map(cookie => ({
+    name: cookie.name, value: cookie.value, domain: "localhost", path: "/", secure: true, httpOnly: true, sameSite: "Lax" as const,
+  })))
+  await receiptPhone.goto(receiptUrl)
+  await receiptPhone.getByRole("heading", { name: "Receipt" }).waitFor()
+  assert.equal(await receiptPhone.locator(".menu").evaluate(el => getComputedStyle(el).position), "fixed")
+  const receiptMenu = await receiptPhone.locator(".menu").boundingBox()
+  assert(receiptMenu && receiptMenu.y > 700)
+  await receiptPhone.goto(origin + "/plans/p-11/999/1")
+  await receiptPhone.getByRole("heading", { name: "Plan unavailable" }).waitFor()
+  assert.equal(await receiptPhone.locator(".menu").evaluate(el => getComputedStyle(el).position), "fixed")
+  await receiptPhone.close()
 })
