@@ -1,7 +1,7 @@
 import { read, write, type Document } from "./format.ts"
 import { decode, encode, verifyAssertion, type Assertion } from "./passkey.ts"
 import { advance, credential, current, random, spend, type Database } from "./store.ts"
-import { base64, EnvelopeLimit, fetchPlan, inspect, limit, Oversize, request, sample, standIn, type Remote } from "./source.ts"
+import { base64, EnvelopeLimit, exactSource, fetchPlan, inspect, limit, Oversize, request, sample, SourceStatus, standIn, type Remote } from "./source.ts"
 import { parts, visible } from "./visible.ts"
 import { escapeHtml, page } from "./pages.ts"
 import type { Expected } from "./verify.ts"
@@ -84,20 +84,145 @@ function html(title: string, body: string, es: boolean, status = 200) {
     <h1>${title}</h1>${body}</main></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8" } })
 }
 
+const reasons = ["access", "address", "project", "approver", "token", "version", "answer", "unusable"] as const
+type Reason = typeof reasons[number]
+type ReasonText = Record<Reason, { owner: readonly [string, string], other: readonly [string, string] }>
+
+const reasonText: ReasonText = {
+  access: {
+    owner: ["You cannot open this plan here. Ask the gate's owner for access.",
+      "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
+    other: ["You cannot open this plan here. Ask the gate's owner for access.",
+      "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
+  },
+  address: {
+    owner: ["POIMO_URL is missing or is not poimo's exact address. Set POIMO_URL to poimo's exact address.",
+      "Falta POIMO_URL o no es la dirección exacta de poimo. Configurá POIMO_URL con la dirección exacta de poimo."],
+    other: ["POIMO_URL is missing or is not poimo's exact address. Ask the gate's owner to set POIMO_URL to poimo's exact address.",
+      "Falta POIMO_URL o no es la dirección exacta de poimo. Pedile al propietario de la puerta que configure POIMO_URL con la dirección exacta de poimo."],
+  },
+  project: {
+    owner: ["This project is not in the gate. Choose Add project, with the reference and token poimo shows.",
+      "Este proyecto no está en la puerta. Elegí Agregar proyecto, con la referencia y el token que muestra poimo."],
+    other: ["You cannot open this plan here. Ask the gate's owner for access.",
+      "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
+  },
+  approver: {
+    owner: ["You are not an approver for this project. Choose Make approver.",
+      "No tenés permiso para firmar este proyecto. Elegí Dar permiso para firmar."],
+    other: ["You cannot open this plan here. Ask the gate's owner for access.",
+      "No podés abrir este plan acá. Pedile acceso al propietario de la puerta."],
+  },
+  token: {
+    owner: ["poimo refused this project's token. Check the project's reference; if it is right, replace the token in poimo and then in the gate with Replace token.",
+      "poimo rechazó el token de este proyecto. Revisá la referencia del proyecto; si es correcta, reemplazá el token en poimo y después en la puerta con Reemplazar token."],
+    other: ["poimo refused this project's token. Ask the gate's owner to check the project's reference and, if it is right, replace the token in poimo and then in the gate with Replace token.",
+      "poimo rechazó el token de este proyecto. Pedile al propietario de la puerta que revise la referencia del proyecto y, si es correcta, reemplace el token en poimo y después en la puerta con Reemplazar token."],
+  },
+  version: {
+    owner: ["poimo does not have that plan version. Open the link again from the goal in poimo; if it repeats, check POIMO_URL.",
+      "poimo no tiene esa versión del plan. Abrí el enlace de nuevo desde el objetivo en poimo; si se repite, revisá POIMO_URL."],
+    other: ["poimo does not have that plan version. Open the link again from the goal in poimo; if it repeats, ask the gate's owner to check POIMO_URL.",
+      "poimo no tiene esa versión del plan. Abrí el enlace de nuevo desde el objetivo en poimo; si se repite, pedile al propietario de la puerta que revise POIMO_URL."],
+  },
+  answer: {
+    owner: ["poimo did not answer. Try again in a moment.",
+      "poimo no respondió. Probá de nuevo en un momento."],
+    other: ["poimo did not answer. Try again in a moment.",
+      "poimo no respondió. Probá de nuevo en un momento."],
+  },
+  unusable: {
+    owner: ["The gate cannot use poimo's answer. Try again; if it repeats, do not sign and check POIMO_URL and poimo.",
+      "La puerta no puede usar la respuesta de poimo. Probá de nuevo; si se repite, no firmes y revisá POIMO_URL y poimo."],
+    other: ["The gate cannot use poimo's answer. Try again; if it repeats, do not sign and ask the gate's owner to check POIMO_URL and poimo.",
+      "La puerta no puede usar la respuesta de poimo. Probá de nuevo; si se repite, no firmes y pedile al propietario de la puerta que revise POIMO_URL y poimo."],
+  },
+}
+
+function unavailable(reason: Reason, owner: boolean, es: boolean) {
+  const pair = reasonText[reason][owner ? "owner" : "other"]
+  return html(es ? "Plan no disponible" : "Plan unavailable", pair[es ? 1 : 0], es, 403)
+}
+
+function reasonOf(error: unknown): Reason {
+  if (error instanceof SourceStatus) {
+    if (error.redirected) return "unusable"
+    if (error.status === 401) return "token"
+    if (error.status === 404) return "version"
+    if (error.status === 0 || error.status === 429 || error.status >= 500) return "answer"
+    return "unusable"
+  }
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"))
+    return "answer"
+  if (error instanceof Error && error.message === "reference mismatch") return "address"
+  return "unusable"
+}
+
+function closedAccess(ctx: Context, ref: Expected): Reason | undefined {
+  const { db, env } = ctx
+  const user = current(db, ctx.session)
+  if (!user) return "access"
+  if (ref.project === "example") {
+    if (!user.owner || !["short", "large"].includes(ref.goal) || ref.version !== "1") return "access"
+    return
+  }
+  const owner = Boolean(user.owner)
+  const allowed = db.query("SELECT 1 FROM approvers WHERE project=? AND person=?", ref.project, user.id)[0]
+  if (!owner && !allowed) return "access"
+  if (ref.source !== env.POIMO_URL || !exactSource(env.POIMO_URL)) return "address"
+  if (!db.query("SELECT 1 FROM projects WHERE ref=?", ref.project)[0]) return owner ? "project" : "access"
+  if (!allowed) return "approver"
+}
+
+function held(ctx: Context, id: string, es: boolean) {
+  const user = current(ctx.db, ctx.session)
+  const owner = Boolean(user?.owner)
+  const snap = ctx.db.query("SELECT id,person,ref,hashes,count,latest,proof FROM snapshots WHERE id=?", id)[0] as Snapshot | undefined
+  if (!user || !snap || user.id !== snap.person) return unavailable("access", owner, es)
+  const ref: Expected = JSON.parse(snap.ref)
+  const reason = closedAccess(ctx, ref)
+  if (reason) return unavailable(reason, owner, es)
+  return { snap, ref }
+}
+
 export async function planPage(ctx: Context, req: Request, path: string) {
   const es = /^es\b/i.test(req.headers.get("accept-language") ?? "")
   const t = (en: string, spanish: string) => es ? spanish : en
   const { db, env } = ctx
-  if (!current(db, ctx.session)) return page(req, "login")
+  const user = current(db, ctx.session)
+  if (!user) return page(req, "login")
   try {
     const match = /^\/plans\/([\w-]{1,100})\/([\w-]{1,100})\/([\w-]{1,100})$/.exec(path)
-    if (match) return await openPlan(ctx, { source: match[1] === "example" ? "https://example.invalid" : env.POIMO_URL!,
-      project: match[1]!, goal: match[2]!, version: match[3]! })
+    if (match) {
+      const project = match[1]!
+      const owner = Boolean(user.owner)
+      if (project === "example") {
+        if (!owner || !["short", "large"].includes(match[2]!) || match[3] !== "1") return unavailable("access", owner, es)
+      } else {
+        const allowed = db.query("SELECT 1 FROM approvers WHERE project=? AND person=?", project, user.id)[0]
+        if (!owner && !allowed) return unavailable("access", false, es)
+        if (!exactSource(env.POIMO_URL)) return unavailable("address", owner, es)
+        if (!db.query("SELECT 1 FROM projects WHERE ref=?", project)[0])
+          return unavailable(owner ? "project" : "access", owner, es)
+        if (!allowed) return unavailable("approver", true, es)
+      }
+      try {
+        return await openPlan(ctx, { source: project === "example" ? "https://example.invalid" : env.POIMO_URL!,
+          project, goal: match[2]!, version: match[3]! })
+      } catch (error) {
+        if (error instanceof EnvelopeLimit || error instanceof Oversize) throw error
+        if (!exactSource(env.POIMO_URL) && project !== "example") return unavailable("address", owner, es)
+        return unavailable(reasonOf(error), owner, es)
+      }
+    }
     const [, route, id, tail] = path.split("/")
     if (!id) throw Error()
     if (route === "receipts") {
-      const row = db.query("SELECT * FROM receipts WHERE id=?", id)[0]!
-      const { snap, ref } = load(ctx, String(row.snapshot))
+      const row = db.query("SELECT * FROM receipts WHERE id=?", id)[0]
+      if (!row) return unavailable("access", Boolean(user.owner), es)
+      const heldSnap = held(ctx, String(row.snapshot), es)
+      if (heldSnap instanceof Response) return heldSnap
+      const { snap, ref } = heldSnap
       const envelope = String(row.envelope)
       if (tail === "download") return new Response(envelope, { headers: {
         "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="receipt.json"',
@@ -124,7 +249,9 @@ export async function planPage(ctx: Context, req: Request, path: string) {
             "Usá npm run check con la clave pública de confianza, este archivo, las referencias esperadas y los documentos originales (ver README).")}</p>
         <pre>${escapeHtml(envelope)}</pre><a href="/read/${snap.id}">${t("Read plan", "Leer plan")}</a>`, es)
     }
-    const { snap, ref } = load(ctx, id)
+    const heldSnap = held(ctx, id, es)
+    if (heldSnap instanceof Response) return heldSnap
+    const { snap, ref } = heldSnap
     if (route === "parts") {
       const index = Number(tail)
       const raw = db.query("SELECT content FROM parts WHERE snapshot=? AND ordinal=?", id, index)[0]!
@@ -148,7 +275,7 @@ export async function planPage(ctx: Context, req: Request, path: string) {
       `<p>≥ ${error.message} bytes / ${t("limit", "límite")} 524288 bytes</p>`, es, 413)
     if (error instanceof Oversize) return html(t("Plan too large", "Plan demasiado grande"),
       `<p>${error.size} bytes / ${t("limit", "límite")} ${limit} bytes</p>`, es, 413)
-    return html(t("Plan unavailable", "Plan no disponible"), t("Check your access and the version.", "Revisá el acceso y la versión."), es, 403)
+    return unavailable(reasonOf(error), Boolean(user.owner), es)
   }
 }
 

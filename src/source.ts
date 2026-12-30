@@ -61,8 +61,22 @@ export function endpoint(ref: Expected) {
   return ref.source + "/gate/v1/projects/" + ref.project + "/goals/" + ref.goal + "/plans/" + ref.version
 }
 
+export function exactSource(source?: string) {
+  return Boolean(source && source.startsWith("https://") && URL.canParse(source) && new URL(source).origin === source)
+}
+
+export class SourceStatus extends Error {
+  status: number
+  redirected: boolean
+  constructor(status: number, redirected = false) {
+    super("source status")
+    this.status = status
+    this.redirected = redirected
+  }
+}
+
 export function request(ref: Expected, token: string, remote: Remote, receipt?: string) {
-  if (!ref.source.startsWith("https://") || new URL(ref.source).origin !== ref.source) throw Error()
+  if (!exactSource(ref.source)) throw Error()
   return remote(new Request(endpoint(ref) + (receipt ? "/receipts" : ""), {
     method: receipt ? "POST" : "GET", body: receipt, redirect: "manual", signal: AbortSignal.timeout(8000),
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -72,24 +86,36 @@ export function request(ref: Expected, token: string, remote: Remote, receipt?: 
 export class EnvelopeLimit extends Error {}
 
 export async function fetchPlan(ref: Expected, token: string, remote: Remote) {
-  const response = await request(ref, token, remote)
-  if (!response.ok || response.redirected || !response.body) throw Error()
+  let response: Response
+  try {
+    response = await request(ref, token, remote)
+  } catch (error) {
+    if (!exactSource(ref.source)) throw error
+    throw new SourceStatus(0)
+  }
+  if (!response.ok || response.redirected || !response.body) throw new SourceStatus(response.status, response.redirected)
   const reader = response.body.getReader()
   const buffer = new Uint8Array(512 * 1024)
   let size = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (size + value.length > buffer.length) {
-      void reader.cancel()
-      throw new EnvelopeLimit(String(size + value.length))
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (size + value.length > buffer.length) {
+        void reader.cancel()
+        throw new EnvelopeLimit(String(size + value.length))
+      }
+      buffer.set(value, size)
+      size += value.length
     }
-    buffer.set(value, size)
-    size += value.length
+  } catch (error) {
+    if (error instanceof EnvelopeLimit) throw error
+    throw new SourceStatus(0)
   }
   const body: Plan = JSON.parse(decode(buffer.subarray(0, size)))
-  for (const field of ["source", "project", "goal", "version"] as const)
-    if (body[field] !== ref[field]) throw Error("reference mismatch")
+  if (body.source !== ref.source) throw Error("reference mismatch")
+  for (const field of ["project", "goal", "version"] as const)
+    if (body[field] !== ref[field]) throw Error()
   if (typeof body.latest !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(body.latest)) throw Error()
   return { latest: body.latest, originals: body.documents, docs: originals(body.documents) }
 }
@@ -107,7 +133,7 @@ export function sample(ref: Expected, large = false): Plan {
 // In-process stand-in. Its network boundary is the same Request/Response pair.
 export function standIn(plan: Plan, token: string, receipts: Set<string>): Remote {
   return async req => {
-    if (req.headers.get("authorization") !== "Bearer " + token) return new Response(null, { status: 403 })
+    if (req.headers.get("authorization") !== "Bearer " + token) return new Response(null, { status: 401 })
     if (req.method === "GET" && req.url === endpoint(plan)) return Response.json(plan)
     if (req.method === "POST" && req.url === endpoint(plan) + "/receipts") {
       receipts.add(await req.text())
