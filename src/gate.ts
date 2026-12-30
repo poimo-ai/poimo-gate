@@ -2,8 +2,8 @@ import { planPage, sign, type PlanSettings } from "./plans.ts"
 import { verifyAssertion, verifyRegistration, type Registration, type Assertion } from "./passkey.ts"
 import { accountPage, activityPage, homePage, peoplePage, projectPage, projectsPage } from "./manage.ts"
 import { css, language, notice, page, script } from "./pages.ts"
-import { changeAccess, redeem } from "./access.ts"
-import { advance, current, enroll, event, signIn, spend, attempt, credential, digest, issue, owner, publicIdentity, random, type Database } from "./store.ts"
+import { changeAccess, peekGrant, redeem } from "./access.ts"
+import { advance, current, enroll, event, signIn, spend, attempt, credential, digest, issue, owner, passkeyLabel, publicIdentity, random, type Database } from "./store.ts"
 
 export type Settings = PlanSettings & { GATE_ORIGIN?: string, GATE_SETUP_CODE?: string, GATE_RECOVERY_CODE?: string }
 
@@ -16,7 +16,7 @@ function site(origin?: string) {
 }
 
 type Input = Parameters<typeof sign>[1] & Parameters<typeof changeAccess>[3] & Parameters<typeof redeem>[3] & Registration & Assertion & {
-  code: string, name: string, person: string, challenge: string, userHandle?: string | null
+  code: string, name: string, person: string, challenge: string, userHandle?: string | null, passkey?: unknown
 }
 
 async function input(request: Request): Promise<Input> {
@@ -109,6 +109,7 @@ async function route(request: Request, db: Database, env: Settings) {
   if (path === "/setup/finish" && !person && ready) {
     const name = body.name.trim()
     if (!name || name.length > 80) return deny()
+    const label = passkeyLabel(body.passkey)
     const key = await verifyRegistration(body, body.challenge, gate)
     await publicIdentity(db)
     const purpose = await digest(code)
@@ -116,7 +117,7 @@ async function route(request: Request, db: Database, env: Settings) {
       spend(db, body.challenge, purpose, body.person)
       if (owner(db)) throw Error("already set up")
       db.query("INSERT INTO people VALUES (?,?,1)", body.person, name)
-      enroll(db, body.person, key)
+      enroll(db, body.person, key, label)
       signIn(db, sessionHash, body.person, key.id)
       event(db, body.person, "setup", key.id)
     })
@@ -131,6 +132,8 @@ async function route(request: Request, db: Database, env: Settings) {
       advance(db, id, key, counter)
       signIn(db, sessionHash, id, key.id)
     })
+  } else if (path === "/join/peek") {
+    return peekGrant(db, body.grant)
   } else if (path === "/join/begin" || path === "/join/finish") {
     const result = await redeem(db, gate, sessionHash, body, env.GATE_RECOVERY_CODE, path.endsWith("/begin"))
     if (result) return result

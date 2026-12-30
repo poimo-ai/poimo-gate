@@ -1,11 +1,11 @@
-import { advance, attempt, credential, current, digest, enroll, event, issue, owner, random,
+import { advance, attempt, credential, current, digest, enroll, event, issue, owner, passkeyLabel, random,
   retire, signIn, spend, type Database } from "./store.ts"
 import { verifyAssertion, verifyRegistration, type Assertion, type Registration } from "./passkey.ts"
 
 type Site = { origin: string, rpId: string }
 type Change = { action: string, target: string, project: string, token: string }
 type Confirmation = Assertion & { change: Change, challenge: string, userHandle?: string }
-type Redemption = Registration & { grant: string, kind: string, challenge: string }
+type Redemption = Registration & { grant: string, kind: string, challenge: string, passkey?: unknown }
 
 function required<T>(value: T | null | undefined): T {
   if (!value) throw Error("access denied")
@@ -115,9 +115,10 @@ export async function redeem(db: Database, site: Site, session: string, body: Re
   const { person, name, kind } = resolve()
   if (begin) {
     const exclude = kind === "add" ? db.query("SELECT id FROM credentials WHERE person=?", person).map(row => row.id) : undefined
-    return Response.json({ person, name, challenge: issue(db, purpose, person), rpId: site.rpId, exclude })
+    return Response.json({ person, name, kind, challenge: issue(db, purpose, person), rpId: site.rpId, exclude })
   }
   const key = await verifyRegistration(body, body.challenge, site)
+  const label = passkeyLabel(body.passkey)
   db.atomic(() => {
     resolve()
     spend(db, body.challenge, purpose, person)
@@ -129,8 +130,15 @@ export async function redeem(db: Database, site: Site, session: string, body: Re
         retire(db, person, String(row.id))
       db.query("DELETE FROM grants WHERE person=?", person)
     }
-    enroll(db, person, key)
+    enroll(db, person, key, label)
     event(db, person, "enroll-" + kind, key.id)
     signIn(db, session, person, key.id)
   })
+}
+
+export async function peekGrant(db: Database, grant: unknown) {
+  required(typeof grant === "string" && grant)
+  const hash = await digest(String(grant))
+  const row = required(db.query("SELECT kind, name FROM grants WHERE digest=? AND expires>?", hash, Date.now())[0])
+  return Response.json({ kind: String(row.kind), name: String(row.name) })
 }
