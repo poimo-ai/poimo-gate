@@ -1,9 +1,9 @@
 import { read, write, type Document } from "./format.ts"
 import { decode, encode, verifyAssertion, type Assertion } from "./passkey.ts"
 import { advance, credential, current, random, spend, type Database } from "./store.ts"
-import { base64, EnvelopeLimit, exactSource, fetchPlan, inspect, limit, Oversize, request, sample, SourceStatus, standIn, type Remote } from "./source.ts"
+import { base64, EnvelopeLimit, exactSource, fetchPlan, inspect, limit, originals, Oversize, request, sample, SourceStatus, standIn, type Remote } from "./source.ts"
 import { parts, visible } from "./visible.ts"
-import { escapeHtml, frame, page, when, type Viewer } from "./pages.ts"
+import { escapeHtml, frame, page, planTitle, shortVersion, when, type Viewer } from "./pages.ts"
 import type { Expected } from "./verify.ts"
 
 export type PlanSettings = {
@@ -262,14 +262,28 @@ export async function planPage(ctx: Context, req: Request, path: string) {
     }
     if (route !== "read") throw Error()
     const receipts = db.query("SELECT id FROM receipts WHERE snapshot=?", id)
-    return html(req, user, t("Review plan", "Revisar plan"), `<p>${escapeHtml(ref.source)} / ${ref.project} / ${ref.goal} / ${ref.version}</p>
-      <p id="warning">${warning(ref, snap.latest, es)}</p>
+    const stored = db.query("SELECT originals FROM snapshots WHERE id=?", id)[0]!
+    const goal = read("goal", originals(JSON.parse(String(stored.originals))).goal)
+    const title = planTitle(goal.title, es)
+    return frame(req, { title: t("Review plan", "Revisar plan"), user, main: "review", body: `
+      <div class="signbar"><div class="names">
+        <span class="plan">${escapeHtml(title.text)}</span>
+        <span class="refs">${escapeHtml(ref.project)} · ${escapeHtml(ref.goal)} · ${escapeHtml(shortVersion(ref.version))}</span>
+        <p id="warning">${warning(ref, snap.latest, es)}</p>
+      </div>
+      <form id="sign" action="/sign" method="post"><button class="primary" disabled>${t("Sign", "Firmar")}</button></form></div>
+      <div class="jump"><details class="indexbtn"><summary>${t("Index", "Índice")}</summary><nav class="indexpop" aria-label="${t("Index", "Índice")}"></nav></details>
+        <p class="now"></p></div>
+      <div class="reader"><nav class="index" aria-label="${t("Index", "Índice")}"></nav>
+      <article>
+      <h1>${t("Review plan", "Revisar plan")}</h1>
+      <p>${escapeHtml(ref.source)} / ${escapeHtml(ref.project)} / ${escapeHtml(ref.goal)} / ${escapeHtml(ref.version)}</p>
       <p>${t("Markers show character codes, spaces (SP) and line breaks (LF).",
         "Las marcas indican códigos de caracteres, espacios (SP) y saltos de línea (LF).")}</p>
       <section data-id="${id}" data-count="${snap.count}"></section>
-      <form id="sign" action="/sign" method="post"><button class="primary" disabled>${t("Sign", "Firmar")}</button></form>
       <p role="alert" data-browser="${t("Use a browser with passkey support.", "Usá un navegador compatible con llaves de acceso.")}" data-error="${t("Could not complete. Reload to retry.", "No se pudo completar. Recargá para reintentar.")}"></p>
-      ${receipts.map(r => `<a href="/receipts/${r.id}">${t("Receipt", "Recibo")}</a>`).join(" ")}`)
+      ${receipts.map(r => `<a href="/receipts/${r.id}">${t("Receipt", "Recibo")}</a>`).join(" ")}
+      </article></div>` })
   } catch (error) {
     if (error instanceof EnvelopeLimit) return html(req, user, t("Response too large", "Respuesta demasiado grande"),
       `<p>≥ ${error.message} bytes / ${t("limit", "límite")} 524288 bytes</p>`, 413)

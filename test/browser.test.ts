@@ -106,7 +106,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
     const fields = [read("goal", docs.goal), read("plan", docs.plan), ...docs.tasks.map(task => read("task", task))]
     const expected = fields.flatMap(doc => Object.values(doc).flatMap(value =>
       Array.isArray(value) ? [String(value.length), ...value] : [value]))
-    assert.deepEqual(await member.locator("pre").allTextContents(), expected.map(visible))
+    assert.deepEqual(await member.locator(".signed").allTextContents(), expected.map(visible))
     assert(await member.evaluate(() => document.body.scrollWidth <= innerWidth && !("injected" in window)))
     await member.locator("pre").nth(4).evaluate(el => el.scrollIntoView({ block: "center" }))
     await member.screenshot({ path: "review-" + width + ".png" })
@@ -115,7 +115,7 @@ test("first owner in mobile Chrome with a virtual passkey", async t => {
       await sign.click()
       await member.getByRole("button", { name: "Sign in with a passkey" }).click()
       await member.waitForSelector("#sign button:enabled")
-      assert.deepEqual(await member.locator("pre").allTextContents(), expected.map(visible))
+      assert.deepEqual(await member.locator(".signed").allTextContents(), expected.map(visible))
     }
     await sign.click()
     await member.getByRole("heading", { name: "Receipt" }).waitFor()

@@ -180,7 +180,22 @@ code{user-select:all}
 .row:first-child{border:0}
 form.change,form.logout{margin:0}
 dialog{max-width:min(80vw,26rem);overflow-wrap:anywhere;border:1px solid #d4d4d8;border-radius:8px;padding:1.5rem}
-.review pre{white-space:pre-wrap;overflow-wrap:anywhere;font:1rem/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none;background:#fff;padding:1rem;direction:ltr;unicode-bidi:isolate;border:1px solid #e4e4e7;border-radius:4px}
+.review pre,.review .signed{white-space:pre-wrap;overflow-wrap:anywhere;font:1rem/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none;background:#fff;padding:1rem;direction:ltr;unicode-bidi:isolate;border:1px solid #e4e4e7;border-radius:4px}
+.signbar{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:0 -2rem 1.5rem;padding:.75rem 2rem;background:#fff;border-bottom:1px solid #e4e4e7}
+.signbar .names{min-width:0}
+.signbar .plan{font-size:1rem}
+.signbar #warning:empty{display:none}
+.jump{display:none}
+.reader{display:grid;grid-template-columns:12rem minmax(0,1fr);gap:2.5rem}
+.index{position:sticky;top:6.5rem;max-height:calc(100vh - 8rem);overflow:auto;align-self:start}
+.index a,.indexpop a{display:block;padding:.5rem .75rem;border-radius:6px;text-decoration:none;color:#3f3f46}
+.index a[aria-current],.indexpop a[aria-current]{background:#f4f4f5;color:#18181b}
+.index .plan,.indexpop .plan{margin-top:.15rem;font-size:.8125rem;font-weight:400}
+.review section{margin-top:2rem;scroll-margin-top:6.5rem}
+.review section h2{font-size:1rem;line-height:1.5rem;padding:.75rem 0;border-top:2px solid #18181b}
+.review .field{margin-bottom:1rem}
+.review .field h3{color:#3f3f46;margin:0 0 .35rem;font-weight:500}
+.review h2 .plan,.review h3 .plan{display:inline;padding:0;border:0;background:transparent;font-size:inherit}
 [role=alert]{color:#b91c1c}
 ol.activity{padding-left:1.25rem}
 @media(max-width:48rem){
@@ -196,6 +211,18 @@ ol.activity{padding-left:1.25rem}
 .keygrid,.entry{display:block}
 .entry{padding:.75rem 1rem}
 .entry time,.entry .state{display:block;margin-top:.25rem}
+body:has(main.review) .menu{position:static;transform:none;margin-left:auto}
+.signbar{position:fixed;top:auto;bottom:0;left:0;right:0;margin:0;padding:.75rem 1rem calc(.75rem + env(safe-area-inset-bottom));border-top:1px solid #d4d4d8;border-bottom:0}
+.jump{display:flex;align-items:center;gap:.75rem;position:sticky;top:0;z-index:3;margin:0 -1rem 1rem;padding:.5rem 1rem;background:#fff;border-bottom:1px solid #e4e4e7}
+.jump .now{margin:0;font-weight:600}
+.indexbtn summary{list-style:none;border:1px solid #d4d4d8;background:#fff;border-radius:6px;padding:.5rem .75rem;font-weight:500;cursor:pointer}
+.indexbtn summary::-webkit-details-marker{display:none}
+.indexpop{position:absolute;top:100%;left:1rem;right:1rem;max-height:55vh;overflow:auto;padding:.5rem;border:1px solid #d4d4d8;border-radius:8px;background:#fff}
+.reader{display:block}
+.index{display:none}
+main.review{padding-bottom:8rem}
+.review section{scroll-margin-top:4.5rem}
+.review section h2{position:sticky;top:3.25rem;background:#f4f4f5;padding:.75rem 1rem;border:0;border-bottom:1px solid #d4d4d8}
 }
 `
 
@@ -235,6 +262,106 @@ async function post(form, step, data) {
 
 const section = document.querySelector('section[data-count]')
 let proof
+const words = es ? {
+  goal: 'Objetivo', criteria: 'Criterios', plan: 'Plan', task: 'Tarea',
+  title: 'Título', description: 'Descripción', text: 'Texto', id: 'Identificador',
+  checks: 'Controles', kind: 'Tipo', repository: 'Repositorio', environment: 'Entorno',
+  criterion: 'Criterio', check: 'Control'
+} : {
+  goal: 'Goal', criteria: 'Criteria', plan: 'Plan', task: 'Task',
+  title: 'Title', description: 'Description', text: 'Text', id: 'Id',
+  checks: 'Checks', kind: 'Kind', repository: 'Repository', environment: 'Environment',
+  criterion: 'Criterion', check: 'Check'
+}
+function parseLabel(label) {
+  let match = /^goal \\/ (title|description)$/.exec(label)
+  if (match) return { id: 'goal', heading: words.goal, field: words[match[1]] }
+  match = /^goal \\/ criteria$/.exec(label)
+  if (match) return { id: 'criteria', heading: words.criteria, count: 'section' }
+  match = /^goal \\/ criteria (\\d+)$/.exec(label)
+  if (match) return { id: 'criteria', heading: words.criteria, field: words.criterion + ' ' + match[1] }
+  match = /^plan \\/ text$/.exec(label)
+  if (match) return { id: 'plan', heading: words.plan, field: words.text }
+  match = /^task (\\d+) \\/ (id|title|description|kind|repository|environment)$/.exec(label)
+  if (match) {
+    const n = match[1]
+    return { id: 'task-' + n, heading: words.task + ' ' + n, field: words[match[2]], taskTitle: match[2] === 'title' }
+  }
+  match = /^task (\\d+) \\/ checks$/.exec(label)
+  if (match) {
+    const n = match[1]
+    return { id: 'task-' + n, heading: words.task + ' ' + n, count: 'checks' }
+  }
+  match = /^task (\\d+) \\/ checks (\\d+)$/.exec(label)
+  if (match) {
+    const n = match[1]
+    return { id: 'task-' + n, heading: words.task + ' ' + n, field: words.check + ' ' + match[2] }
+  }
+}
+function addIndex(id, heading, title) {
+  for (const nav of document.querySelectorAll('.index, .indexpop')) {
+    let link = nav.querySelector('a[href="#' + id + '"]')
+    if (!link) {
+      link = document.createElement('a')
+      link.href = '#' + id
+      link.append(document.createTextNode(heading))
+      nav.append(link)
+    }
+    if (title != null) {
+      let copy = link.querySelector('.plan')
+      if (!copy) {
+        copy = document.createElement('span')
+        copy.className = 'plan'
+        link.append(copy)
+      }
+      copy.textContent = ''
+      copy.append(document.createTextNode(title))
+    }
+  }
+}
+function ensureSection(id, heading) {
+  let host = document.getElementById(id)
+  if (host) return host
+  host = document.createElement('section')
+  host.id = id
+  host.tabIndex = -1
+  const title = document.createElement('h2')
+  title.append(document.createTextNode(heading))
+  host.append(title)
+  section.append(host)
+  addIndex(id, heading)
+  return host
+}
+function showCount(host, value, checks) {
+  const label = checks ? (() => {
+    let row = host.querySelector('[data-count-label]')
+    if (!row) {
+      row = document.createElement('h3')
+      row.dataset.countLabel = '1'
+      row.append(document.createTextNode(words.checks))
+      host.append(row)
+    }
+    return row
+  })() : host.querySelector('h2')
+  let mark = label.querySelector('.plan')
+  if (!mark) {
+    label.append(document.createTextNode(' · '))
+    mark = document.createElement('span')
+    mark.className = 'plan signed'
+    label.append(mark)
+  }
+  mark.textContent = ''
+  mark.append(document.createTextNode(value))
+}
+function markCurrent() {
+  const blocks = [...document.querySelectorAll('section[id]')]
+  let current = blocks[0]
+  for (const block of blocks) if (block.getBoundingClientRect().top <= 120) current = block
+  const now = document.querySelector('.now')
+  if (now) now.textContent = current ? current.querySelector('h2').childNodes[0].textContent : ''
+  for (const link of document.querySelectorAll('.index a, .indexpop a'))
+    link.toggleAttribute('aria-current', Boolean(current) && link.getAttribute('href') === '#' + current.id)
+}
 async function draw() {
   let field
   for (let i = 0; i < Number(section.dataset.count); i++) {
@@ -243,20 +370,43 @@ async function draw() {
     const part = await response.json()
     if (part.index !== i) throw Error()
     for (const [label, value] of part.fields) {
-      if (label) {
-        const heading = document.createElement('h2')
-        heading.textContent = label
-        field = document.createElement('pre')
-        section.append(heading, field)
+      if (!label) {
+        if (!field) throw Error()
+        field.append(document.createTextNode(value))
+        continue
       }
+      const info = parseLabel(label)
+      if (!info) throw Error()
+      const host = ensureSection(info.id, info.heading)
+      if (info.count) {
+        showCount(host, value, info.count === 'checks')
+        field = undefined
+        continue
+      }
+      const wrap = document.createElement('div')
+      wrap.className = 'field'
+      const name = document.createElement('h3')
+      name.textContent = info.field
+      field = document.createElement('pre')
+      field.className = 'plan signed'
       field.append(document.createTextNode(value))
+      wrap.append(name, field)
+      host.append(wrap)
+      if (info.taskTitle) addIndex(info.id, info.heading, value)
     }
     proof = part.proof
+    markCurrent()
   }
   if (!proof) throw Error()
   document.querySelector('#sign button').disabled = false
+  const target = location.hash && document.getElementById(location.hash.slice(1))
+  if (target) target.scrollIntoView()
+  markCurrent()
 }
-if (section) draw().catch(() => { if (alert) alert.textContent = alert.dataset.error })
+if (section) {
+  addEventListener('scroll', markCurrent, { passive: true })
+  draw().catch(() => { if (alert) alert.textContent = alert.dataset.error })
+}
 for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubmit = async event => {
   const button = form.querySelector('button')
   event.preventDefault()
@@ -315,7 +465,7 @@ for (const form of document.querySelectorAll('#auth,.change,#sign')) form.onsubm
     if (error.name === 'InvalidStateError') alert.textContent = document.documentElement.lang === 'es'
       ? 'Ya tenés una llave acá. Usá otro dispositivo.' : 'This device already has a passkey. Use another device.'
     alert?.scrollIntoView()
-    button.disabled = false
+    button.disabled = path === '/sign' && !proof
   }
 }
 `
