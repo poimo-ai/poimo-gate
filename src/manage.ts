@@ -68,9 +68,9 @@ type Signature = {
 
 export function recentSignatures(home: Home, es: boolean) {
   const { db, user, env, session } = home
-  const rows = db.query(`SELECT receipts.id, receipts.ref, receipts.envelope, receipts.delivered, receipts.rowid AS position,
-    snapshots.originals FROM receipts JOIN snapshots ON snapshots.id=receipts.snapshot WHERE snapshots.person=?`, user.id)
-  const items: Signature[] = []
+  const rows = db.query(`SELECT receipts.id, receipts.ref, receipts.envelope, receipts.delivered, receipts.snapshot,
+    receipts.rowid AS position FROM receipts JOIN snapshots ON snapshots.id=receipts.snapshot WHERE snapshots.person=?`, user.id)
+  const readable: { row: typeof rows[number], ref: Expected, example: boolean, signedAt: string }[] = []
   for (const row of rows) {
     let ref: Expected
     try { ref = JSON.parse(String(row.ref)) } catch { continue }
@@ -79,17 +79,25 @@ export function recentSignatures(home: Home, es: boolean) {
       const example = ref.project === "example"
       const receipt = read(example ? "example-receipt" : "receipt",
         Uint8Array.from(atob(JSON.parse(String(row.envelope)).receipt), c => c.charCodeAt(0)))
-      const goal = read("goal", originals(JSON.parse(String(row.originals))).goal)
+      readable.push({ row, ref, example, signedAt: receipt.signed_at })
+    } catch { /* Skip a receipt the gate cannot read. */ }
+  }
+  readable.sort((a, b) => b.signedAt.localeCompare(a.signedAt) || Number(b.row.position) - Number(a.row.position))
+  const items: Signature[] = []
+  for (const { row, ref, example, signedAt } of readable) {
+    if (items.length === 20) break
+    try {
+      const stored = db.query("SELECT originals FROM snapshots WHERE id=?", String(row.snapshot))[0]
+      const goal = read("goal", originals(JSON.parse(String(stored?.originals))).goal)
       const title = planTitle(goal.title, es)
       items.push({
         id: String(row.id), title: title.text, empty: title.empty, project: ref.project, goal: ref.goal,
-        version: ref.version, signedAt: receipt.signed_at, delivered: Number(row.delivered), example,
+        version: ref.version, signedAt, delivered: Number(row.delivered), example,
         position: Number(row.position),
       })
     } catch { /* Skip a receipt the gate cannot read. */ }
   }
-  items.sort((a, b) => b.signedAt.localeCompare(a.signedAt) || b.position - a.position)
-  return items.slice(0, 20)
+  return items
 }
 
 export function homePage(request: Request, home: Home) {
@@ -101,7 +109,7 @@ export function homePage(request: Request, home: Home) {
       : row.delivered ? copy("Received", "Recibido") : copy("Pending", "Pendiente")
     const kind = row.example ? "example" : row.delivered ? "" : "pending"
     return `<a class="entry" href="/receipts/${escapeHtml(row.id)}">
-      <div><span class="plan">${escapeHtml(row.title)}</span>
+      <div><span class="${row.empty ? "untitled" : "plan"}">${escapeHtml(row.title)}</span>
       <p class="refs">${escapeHtml(row.project)} · ${escapeHtml(row.goal)} · ${escapeHtml(shortVersion(row.version))}</p></div>
       ${when(row.signedAt)}<span class="state ${kind}">${state}</span></a>`
   }).join("")}</div>` : `<div class="panel empty"><p>${copy("No signed plans yet.", "Todavía no hay planes firmados.")}</p></div>`
