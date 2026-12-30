@@ -97,19 +97,25 @@ export async function fetchPlan(ref: Expected, token: string, remote: Remote) {
   const reader = response.body.getReader()
   const buffer = new Uint8Array(512 * 1024)
   let size = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (size + value.length > buffer.length) {
-      void reader.cancel()
-      throw new EnvelopeLimit(String(size + value.length))
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (size + value.length > buffer.length) {
+        void reader.cancel()
+        throw new EnvelopeLimit(String(size + value.length))
+      }
+      buffer.set(value, size)
+      size += value.length
     }
-    buffer.set(value, size)
-    size += value.length
+  } catch (error) {
+    if (error instanceof EnvelopeLimit) throw error
+    throw new SourceStatus(0)
   }
   const body: Plan = JSON.parse(decode(buffer.subarray(0, size)))
-  for (const field of ["source", "project", "goal", "version"] as const)
-    if (body[field] !== ref[field]) throw Error("reference mismatch")
+  if (body.source !== ref.source) throw Error("reference mismatch")
+  for (const field of ["project", "goal", "version"] as const)
+    if (body[field] !== ref[field]) throw Error()
   if (typeof body.latest !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(body.latest)) throw Error()
   return { latest: body.latest, originals: body.documents, docs: originals(body.documents) }
 }

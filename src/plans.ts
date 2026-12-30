@@ -152,10 +152,37 @@ function reasonOf(error: unknown): Reason {
     if (error.status === 0 || error.status === 429 || error.status >= 500) return "answer"
     return "unusable"
   }
-  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError" || error.name === "TypeError"))
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"))
     return "answer"
   if (error instanceof Error && error.message === "reference mismatch") return "address"
   return "unusable"
+}
+
+function closedAccess(ctx: Context, ref: Expected): Reason | undefined {
+  const { db, env } = ctx
+  const user = current(db, ctx.session)
+  if (!user) return "access"
+  if (ref.project === "example") {
+    if (!user.owner || !["short", "large"].includes(ref.goal) || ref.version !== "1") return "access"
+    return
+  }
+  const owner = Boolean(user.owner)
+  const allowed = db.query("SELECT 1 FROM approvers WHERE project=? AND person=?", ref.project, user.id)[0]
+  if (!owner && !allowed) return "access"
+  if (ref.source !== env.POIMO_URL || !exactSource(env.POIMO_URL)) return "address"
+  if (!db.query("SELECT 1 FROM projects WHERE ref=?", ref.project)[0]) return owner ? "project" : "access"
+  if (!allowed) return "approver"
+}
+
+function held(ctx: Context, id: string, es: boolean) {
+  const user = current(ctx.db, ctx.session)
+  const owner = Boolean(user?.owner)
+  const snap = ctx.db.query("SELECT id,person,ref,hashes,count,latest,proof FROM snapshots WHERE id=?", id)[0] as Snapshot | undefined
+  if (!user || !snap || user.id !== snap.person) return unavailable("access", owner, es)
+  const ref: Expected = JSON.parse(snap.ref)
+  const reason = closedAccess(ctx, ref)
+  if (reason) return unavailable(reason, owner, es)
+  return { snap, ref }
 }
 
 export async function planPage(ctx: Context, req: Request, path: string) {
@@ -191,8 +218,11 @@ export async function planPage(ctx: Context, req: Request, path: string) {
     const [, route, id, tail] = path.split("/")
     if (!id) throw Error()
     if (route === "receipts") {
-      const row = db.query("SELECT * FROM receipts WHERE id=?", id)[0]!
-      const { snap, ref } = load(ctx, String(row.snapshot))
+      const row = db.query("SELECT * FROM receipts WHERE id=?", id)[0]
+      if (!row) return unavailable("access", Boolean(user.owner), es)
+      const heldSnap = held(ctx, String(row.snapshot), es)
+      if (heldSnap instanceof Response) return heldSnap
+      const { snap, ref } = heldSnap
       const envelope = String(row.envelope)
       if (tail === "download") return new Response(envelope, { headers: {
         "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="receipt.json"',
@@ -219,7 +249,9 @@ export async function planPage(ctx: Context, req: Request, path: string) {
             "Usá npm run check con la clave pública de confianza, este archivo, las referencias esperadas y los documentos originales (ver README).")}</p>
         <pre>${escapeHtml(envelope)}</pre><a href="/read/${snap.id}">${t("Read plan", "Leer plan")}</a>`, es)
     }
-    const { snap, ref } = load(ctx, id)
+    const heldSnap = held(ctx, id, es)
+    if (heldSnap instanceof Response) return heldSnap
+    const { snap, ref } = heldSnap
     if (route === "parts") {
       const index = Number(tail)
       const raw = db.query("SELECT content FROM parts WHERE snapshot=? AND ordinal=?", id, index)[0]!

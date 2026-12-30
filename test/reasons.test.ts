@@ -162,7 +162,7 @@ test("owner reads each plan unavailable reason in Chrome", async t => {
   await page.getByRole("button", { name: "Add project" }).click()
   await page.getByRole("heading", { name: "demo" }).waitFor()
   assert.match(await show("/plans/demo/7/1"), /Make approver/)
-  await page.screenshot({ path: "unavailable-approver.png" })
+  await page.screenshot({ path: "review-unavailable-approver.png" })
 
   await page.goto(local)
   await page.getByRole("button", { name: "Make approver" }).last().click()
@@ -171,7 +171,7 @@ test("owner reads each plan unavailable reason in Chrome", async t => {
   settings.remote = async () => new Response(null, { status: 401 })
   const tokenText = await show("/plans/demo/7/1")
   assert.match(tokenText, /Replace token/)
-  await page.screenshot({ path: "unavailable-token.png" })
+  await page.screenshot({ path: "review-unavailable-token.png" })
 
   settings.remote = async () => new Response(null, { status: 404 })
   assert.match(await show("/plans/demo/7/1"), /does not have that plan version/)
@@ -204,4 +204,96 @@ test("approver who is not the owner is told to ask the owner", async t => {
   assert.match(refused.text, /Ask the gate's owner/)
   assert.match(refused.text, /Replace token/)
   assert(!refused.text.includes(token))
+})
+
+test("read and receipt failures keep the access reason and do not blame poimo", async t => {
+  const file = open(":memory:")
+  t.after(file.close)
+  const { db } = file
+  const ownerId = random()
+  const guestId = random()
+  const ownerCookie = await session(db, ownerId, 1, "Owner")
+  const guestCookie = await session(db, guestId, 0, "Guest")
+  const token = random()
+  db.query("INSERT INTO projects VALUES ('demo',?)", token)
+  db.query("INSERT INTO approvers VALUES ('demo',?)", ownerId)
+  const plan = sample({ source, project: "demo", goal: "7", version: "1" })
+  const env = {
+    GATE_ORIGIN: origin, POIMO_URL: source as string | undefined,
+    remote: standIn(plan, token, new Set()) as Remote,
+  }
+
+  const opened = await handle(new Request(origin + "/plans/demo/7/1", {
+    headers: { cookie: ownerCookie, "accept-language": "en" },
+  }), db, env)
+  assert.equal(opened.status, 303)
+  const readPath = opened.headers.get("Location")
+  assert(readPath?.startsWith("/read/"))
+
+  const other = await openPlan(db, env, guestCookie, readPath!)
+  assert.equal(other.status, 403)
+  assert.match(other.text, /You cannot open this plan here\. Ask the gate's owner for access\./)
+  assert(!/did not answer|cannot use poimo/.test(other.text))
+
+  const unknown = await openPlan(db, env, ownerCookie, "/read/" + random())
+  assert.equal(unknown.status, 403)
+  assert.match(unknown.text, /Plan unavailable/)
+  assert(!/did not answer|cannot use poimo/.test(unknown.text))
+
+  const unknownReceipt = await openPlan(db, env, ownerCookie, "/receipts/" + random())
+  assert.equal(unknownReceipt.status, 403)
+  assert(!/did not answer|cannot use poimo/.test(unknownReceipt.text))
+
+  db.query("DELETE FROM approvers WHERE project=? AND person=?", "demo", ownerId)
+  const revoked = await openPlan(db, env, ownerCookie, readPath!)
+  assert.equal(revoked.status, 403)
+  assert.match(revoked.text, /Make approver/)
+  assert(!/did not answer|cannot use poimo/.test(revoked.text))
+
+  db.query("INSERT INTO approvers VALUES ('demo',?)", ownerId)
+  env.POIMO_URL = "https://other.test"
+  const moved = await openPlan(db, env, ownerCookie, readPath!)
+  assert.equal(moved.status, 403)
+  assert.match(moved.text, /Set POIMO_URL to poimo's exact address/)
+  assert(!/did not answer|cannot use poimo/.test(moved.text))
+})
+
+test("malformed answers and reference mismatches name the right reason", async t => {
+  const file = open(":memory:")
+  t.after(file.close)
+  const { db } = file
+  const ownerId = random()
+  const ownerCookie = await session(db, ownerId, 1, "Owner")
+  const token = random()
+  db.query("INSERT INTO projects VALUES ('demo',?)", token)
+  db.query("INSERT INTO approvers VALUES ('demo',?)", ownerId)
+  const env = {
+    GATE_ORIGIN: origin, POIMO_URL: source,
+    remote: (async () => new Response("null", { status: 200, headers: { "content-type": "application/json" } })) as Remote,
+  }
+
+  const empty = await openPlan(db, env, ownerCookie, "/plans/demo/7/1")
+  assert.equal(empty.status, 403)
+  assert.match(empty.text, /cannot use/)
+  assert(!/did not answer/.test(empty.text))
+
+  env.remote = async () => Response.json({ source, project: "demo", goal: "7", version: "1", latest: "1" })
+  const missing = await openPlan(db, env, ownerCookie, "/plans/demo/7/1")
+  assert.equal(missing.status, 403)
+  assert.match(missing.text, /cannot use/)
+  assert(!/did not answer/.test(missing.text))
+
+  const plan = sample({ source, project: "demo", goal: "7", version: "1" })
+  env.remote = async () => Response.json({ ...plan, source: "https://other.test" })
+  const sourceMismatch = await openPlan(db, env, ownerCookie, "/plans/demo/7/1")
+  assert.equal(sourceMismatch.status, 403)
+  assert.match(sourceMismatch.text, /Set POIMO_URL to poimo's exact address/)
+
+  for (const key of ["project", "goal", "version"] as const) {
+    env.remote = async () => Response.json({ ...plan, [key]: "other" })
+    const mismatch = await openPlan(db, env, ownerCookie, "/plans/demo/7/1")
+    assert.equal(mismatch.status, 403)
+    assert.match(mismatch.text, /cannot use/)
+    assert(!/Set POIMO_URL to poimo's exact address/.test(mismatch.text))
+  }
 })
