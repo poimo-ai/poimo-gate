@@ -1,3 +1,5 @@
+import assert from "node:assert/strict"
+import { handle } from "../src/gate.ts"
 import { test } from "node:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -30,4 +32,33 @@ test("ten rejected receipts cannot starve a later retry", async t => {
   await retry(db, env)
   const delivered = db.query("SELECT id FROM receipts WHERE delivered=1")
   if (delivered.length !== 1 || delivered[0]!.id !== "10") throw Error("later retry starved")
+})
+
+test("distinguish missing and short setup codes before enrollment", async t => {
+  const file = open(":memory:")
+  t.after(file.close)
+  const origin = "https://gate.test"
+  for (const [language, missing, short] of [
+    ["en", "Set GATE_SETUP_CODE to a random code of at least 24 characters.",
+      "GATE_SETUP_CODE is set but too short. Use at least 24 characters."],
+    ["es", "Configurá GATE_SETUP_CODE con un código aleatorio de al menos 24 caracteres.",
+      "GATE_SETUP_CODE ya está configurado, pero es demasiado corto. Usá al menos 24 caracteres."],
+  ] as const) {
+    async function page(code?: string) {
+      const request = new Request(origin, { headers: { "accept-language": language } })
+      return (await handle(request, file.db, { GATE_ORIGIN: origin, GATE_SETUP_CODE: code })).text()
+    }
+    const unset = await page()
+    assert.ok(unset.includes(missing))
+    assert.doesNotMatch(unset, /<form/)
+    assert.equal(await page(""), unset)
+    assert.equal(await page("   "), unset)
+
+    const one = await page("🦉")
+    assert.equal(one.match(/<h1>(.*?)<\/h1>/)?.[1], short)
+    assert.doesNotMatch(one, /<form|🦉/)
+    const boundary = " " + "x".repeat(22) + "🦉 "
+    assert.equal(await page(boundary), one)
+    assert.match(await page(boundary.trim() + "x"), /<form [^>]*action="\/setup"/)
+  }
 })

@@ -42,8 +42,9 @@ async function route(request: Request, db: Database, env: Settings) {
   if (get && path === "/gate.css") return new Response(css, { headers: { "Content-Type": "text/css" } })
   const gate = site(env.GATE_ORIGIN)
   if (!gate) return page(request, "origin", 503)
-  const code = env.GATE_SETUP_CODE
-  const ready = code && [...code.trim()].length >= 24
+  const code = env.GATE_SETUP_CODE ?? ""
+  const length = [...code.trim()].length
+  const ready = length >= 24
   const person = owner(db)
   const token = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-gate=([\w-]{43})(?:;|$)/)?.[1]
 
@@ -55,7 +56,7 @@ async function route(request: Request, db: Database, env: Settings) {
     if (path === "/join") return page(request, "join")
     if (path === "/recover" && person) return page(request, "recover")
     if (path !== "/") return deny(404)
-    if (!person) return page(request, ready ? "setup" : "code")
+    if (!person) return page(request, ready ? "setup" : length ? "shortCode" : "code")
     const user = current(db, sessionId)
     if (!user) return page(request, "login")
     const { pub, kid } = await publicIdentity(db)
